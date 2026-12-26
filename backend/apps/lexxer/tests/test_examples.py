@@ -4,6 +4,8 @@ The programs in examples/ are the first ones people see, so they have to work.
 from pathlib import Path
 
 from backend.apps.lexxer.generate.myth.compiler import check_source
+from backend.apps.lexxer.generate.myth.lex import MythLexer, reserved_words
+from backend.apps.lexxer.generate.myth.library import QUESTS
 
 from .runner import RunTestCase
 
@@ -34,14 +36,44 @@ EXPECTED = {
 
 class ExampleTests(RunTestCase):
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.files = {
+            path.stem: path.read_text(encoding='utf-8') for path in EXAMPLES.glob('*.myth')}
+
     def test_every_example(self):
-        files = {path.stem: path.read_text(encoding='utf-8') for path in EXAMPLES.glob('*.myth')}
+        files = self.files
         for name, source in files.items():
             with self.subTest(name):
                 result = check_source(source, name, files)
                 self.assertEqual((result.errors, result.warnings), ([], []))
         self.assertEqual(
-            {name for name, source in files.items() if 'OLYMPUS |<|' in source}, set(EXPECTED))
+            {name for name, source in files.items() if 'OLYMPUS |<|' in source},
+            {*EXPECTED, 'odyssey'})
         for name, (inputs, lines) in EXPECTED.items():
             with self.subTest(name):
                 self.assertPrints(files[name], *lines, inputs=inputs, files=files)
+
+    def test_odyssey(self):
+        """The one that shows everything, so it has to use everything."""
+        text = ''.join(self.files[name] for name in ('odyssey', 'crew', 'monsters'))
+        lexer = MythLexer()
+        lexer.input(text)
+        used = {token.value for token in lexer.TOKEN_LIST}
+        for word in [*reserved_words, 'BLESSED', 'CURSED', *QUESTS]:
+            self.assertIn(word, used)
+        kinds = {token.type for token in lexer.TOKEN_LIST}
+        self.assertEqual(set(MythLexer.tokens) - kinds, set())
+
+        def play(*inputs):
+            answer = self.run_program(
+                self.files['odyssey'], *inputs, files=self.files)
+            self.assertIsNone(answer['error'])
+            return answer['output']
+
+        lines = play('Circe', 'BSBS', '3', '2')
+        self.assertIn('What an honor, Circe!', lines)
+        self.assertIn('That is not one of them', lines)
+        self.assertIn('Rich: BLESSED, captain: Circe, letters: 5', lines)
+        self.assertEqual(play('', '?', '1')[-1], 'Try other weapons')

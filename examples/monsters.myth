@@ -1,0 +1,51 @@
+?? Part of odyssey.myth: what the crew meets on the way.
+SUMMON "crew";
+
+CHEST Monster |<|
+  SONG name;
+  GOLD hp;
+  GOLD bite;
+|>|
+
+GOLD dice = 7;  ?? every file that uses roll shares this one
+
+?? A number from 1 to sides. It looks random, but every game is the same.
+QUEST roll(GOLD sides) REWARD GOLD |<|
+  dice = (dice * 73 + 41) % 1009;
+  BESTOW dice % sides + 1;
+|>|
+
+QUEST summonMonster(SONG name, GOLD hp, GOLD bite) REWARD Monster |<|
+  Monster monster;
+  monster.name = name;
+  monster.hp = hp;
+  monster.bite = bite;
+  BESTOW monster;
+|>|
+
+?? Everyone who is awake hits once, then the monster bites. BLESSED when it's won.
+QUEST fight(Sailor first, Monster monster) REWARD FATE |<|
+  ECHO("  " + monster.name + " has " + monster.hp + " hp!");
+  CHRONO (GOLD turn PAST 1 FUTURE 10) |<|
+    Sailor sailor = first;
+    FATE anyone = CURSED;
+    PROPHECY (sailor != NONE) |<|
+      Sailor now = sailor;
+      sailor = sailor.next;
+      TRIAL (NOT now.awake) |<|
+        SKIP;  ?? on to the next one
+      |>|
+      anyone = BLESSED;
+      monster.hp -= now.weapon.power + roll(6);
+      TRIAL (monster.hp <= 0) |<|
+        ECHO("  " + now.name + " wins with " + now.weapon.name + " in turn " + turn);
+        BESTOW BLESSED;
+      |>|
+      hurt(now, monster.bite);
+    |>|
+    TRIAL (NOT anyone) |<|
+      STOP;  ?? nobody is left, so leave the loop
+    |>|
+  |>|
+  BESTOW CURSED;
+|>|

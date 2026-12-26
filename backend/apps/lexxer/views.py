@@ -26,7 +26,7 @@ class SourceView(APIView):
         raw_data = serializers.CharField(
             required=False, allow_blank=True, default='', trim_whitespace=False,
             max_length=100_000)
-        name = serializers.CharField(required=False, default='main', max_length=100)
+        name = serializers.CharField(required=False, default='main', max_length=255)
         # The other files that are open, for SUMMON: {name: text}
         files = serializers.DictField(
             required=False, default=dict, child=serializers.CharField(

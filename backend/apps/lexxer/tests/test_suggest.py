@@ -99,6 +99,26 @@ class SuggestTests(unittest.TestCase):
             ['suggest', 'GOLD count; co', 'unt; |>|'])
         self.assertEqual([len(answer['options']) for answer in answers], [0, 1])
 
+    def test_names_that_javascript_also_has(self):
+        program = ('SUMMON "constructor"; CHEST A |<| GOLD constructor, toString; |>|\n'
+            'CHEST B |<| GOLD constructor; |>| QUEST valueOf() |<| |>| OLYMPUS |<| ')
+        self.assertSuggests({'a.to': ['toString'], 'val': ['valueOf']}, program)
+        fields, help, other = self.ask(
+            ['suggest', program + 'a.con', '', {}], ['parameterHelp', program + 'valueOf(', '', {}],
+            ['parameterHelp', program + 'constructor(', '', {}])
+        self.assertEqual(fields['options'], [{'text': 'constructor', 'detail': 'in A, B'}])
+        self.assertEqual((help['parameters'], other), ([], None))
+
+    def test_the_file_that_run_starts_with(self):
+        files = {
+            'other': 'SUMMON "nowhere"; OLYMPUS |<| |>|', 'gods': GODS, 'titans': '?? OLYMPUS',
+            'lonely': 'SUMMON "lonely";', 'middle': 'SUMMON "low";', 'low': 'SUMMON "middle";',
+            'play': 'SUMMON "middle.myth"; OLYMPUS |<| |>|'}
+        expected = {'other': 'other', 'gods': 'gods', 'titans': 'gods', 'lonely': 'lonely',
+            'middle': 'play', 'low': 'play', 'play': 'play'}
+        self.assertEqual(self.ask(*(['mainFile', name, files] for name in expected)),
+            list(expected.values()))
+
     def test_parameters(self):
         cases = {
             'climb(': ('climb', ['Hero champion', 'GOLD cliff[]'], 0, 'Gets a hero up a cliff.'),

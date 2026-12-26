@@ -1,0 +1,171 @@
+?? THE ODYSSEY, a small game that uses every part of Mythos.
+??   odyssey.myth    this file. It has the OLYMPUS, so Run starts here
+??   crew.myth       the crew and what they can do
+??   monsters.myth   what they meet on the way
+??   basics.myth     comes with Mythos: MEASURE, REPEAT, SORT and more
+SUMMON "basics";
+SUMMON "crew";
+SUMMON "monsters";
+
+PANDORA SONG CAPTAINS[] = {"Odysseus", "Penelope", "Circe"};
+GOLD treasure;  ?? outside every QUEST, so the whole file can use it
+
+QUEST title(SONG text) |<|
+  SONG line = REPEAT("=", MEASURE(text));
+  ECHO("\n" + line + "\n" + text + "\n" + line);
+|>|
+
+?? Asks until the answer is a number that is allowed.
+QUEST ask(SONG question, GOLD low, GOLD high) REWARD GOLD |<|
+  GOLD answer;
+  PROPHECY (BLESSED) |<|
+    ECHO(question + " (" + low + " to " + high + ")");
+    OFFER(answer);
+    TRIAL (answer >= low AND answer <= high) |<|
+      BESTOW answer;
+    |>|
+    ECHO("That is not one of them");
+  |>|
+|>|
+
+?? An array in an array. The sea has a coin on some places.
+QUEST dive() REWARD GOLD |<|
+  GOLD sea[3][4] = {{0, 5, 0, 1}, {2, 0, 0, 9}, {0, 0, 7, 0}};
+  GOLD found;
+  CHRONO (GOLD row PAST 0 FUTURE MEASURE(sea) - 1) |<|
+    SONG picture = "  ";
+    HERMES (GOLD coin IN sea[row]) |<|
+      TRIAL (coin > 0) |<|
+        picture += "o";
+        found += coin;
+      |>| VERDICT |<|
+        picture += "~";
+      |>|
+    |>|
+    ECHO(picture);
+  |>|
+  BESTOW found;
+|>|
+
+QUEST island(GOLD day, Sailor crew) REWARD FATE |<|
+  FATE isSafe = BLESSED;
+  HYDRA (day) |<|
+    HEAD (1):
+      title("Day 1: the sirens sing");
+      TRIAL (ask("1 = wax in your ears, 2 = listen", 1, 2) == 2) |<|
+        hurt(crew, 40);
+        ECHO("  " + crew.name + " jumps into the sea, and is pulled out");
+      |>|
+      CHOP;
+    HEAD (2):
+      title("Day 2: a wreck full of gold");
+      treasure += dive();
+      ECHO("  You find " + treasure + " coins");
+      CHOP;
+    HEAD (3):
+      title("Day 3: the cyclops");
+      isSafe = fight(crew, summonMonster("Polyphemus", 260, 20));
+      treasure *= 2;
+      CHOP;
+    SLAIN:
+      title("Day " + day + ": only wind");
+  |>|
+  BESTOW isSafe;
+|>|
+
+QUEST score(Sailor crew, SONG captain) |<|
+  title("The end");
+  show(crew);
+
+  GOLD hps[count(crew)];
+  Sailor sailor = crew;
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(hps) - 1) |<|
+    hps[i] = sailor.hp;
+    sailor = sailor.next;
+  |>|
+  SORT(hps);
+
+  SILVER average = SILVER(TOTAL(hps)) / MEASURE(hps);
+  ECHO("Lowest hp: " + hps[0] + ", average: " + average
+    + ", rounded: " + ROUND(average));
+  TRIAL (FIND(hps, MAX_HP) == -1) |<|
+    ECHO("Nobody came home without a scratch");
+  |>|
+  TRIAL (hps[0] < MAX_HP / 2) |<|
+    ECHO("Someone needs a doctor");
+  |>|
+
+  ?? The other ways to calculate
+  GOLD points = treasure;
+  points += 10;
+  points -= 3;
+  points *= 2;
+  points /= 3;
+  points %= 10;
+  points ^= 2;
+  ECHO("Points: " + points + ", root: " + ROOT(points)
+    + ", to the power of 3: " + points ^ 3);
+  ECHO("From 50 that is " + ABSOLUTE(points - 50) + ", and never over "
+    + LEAST(points, 25));
+
+  ?? From one type to another
+  FATE isRich = FATE("BLESSED") AND treasure > GOLD("20");
+  ECHO("Rich: " + isRich + ", captain: " + captain + ", letters: "
+    + SONG(MEASURE(captain)));
+|>|
+
+OLYMPUS |<|
+  title("THE ODYSSEY");
+
+  ?? OFFER waits for an answer in the terminal
+  SONG captain;
+  ECHO("What is your name, captain? Leave it empty to be " + CAPTAINS[0]);
+  OFFER(captain);
+  TRIAL (captain == "") |<|
+    captain = CAPTAINS[0];
+  |>| RETRIAL (captain == CAPTAINS[1] OR captain == CAPTAINS[2]) |<|
+    ECHO("What an honor, " + captain + "!");
+  |>| VERDICT |<|
+    ECHO("Welcome, " + captain);
+  |>|
+
+  Sailor crew;
+  crew.name = captain;
+  SONG names[] = {"Eurylochus", "Elpenor"};
+  HERMES (SONG name IN names) |<|
+    crew = recruit(crew, name);
+  |>|
+
+  SONG letters;
+  ECHO("Weapons for a crew of " + count(crew) + ": B = bow, S = spear, like BSB");
+  OFFER(letters);
+  Sailor next = crew;
+  HERMES (SONG letter IN letters) |<|
+    TRIAL (next == NONE) |<|
+      STOP;
+    |>|
+    arm(next, letter);
+    next = next.next;
+  |>|
+  show(crew);
+
+  ?? DAY is the step of a CHRONO. It can also count down
+  CHRONO (GOLD i PAST 3 FUTURE 1 DAY -1) |<|
+    ECHO(i + "...");
+  |>|
+  ECHO("And off you go!");
+
+  FATE isAlive = BLESSED;
+  CHRONO (GOLD day PAST 1 FUTURE 4) |<|
+    isAlive = island(day, crew);
+    TRIAL (NOT isAlive) |<|
+      STOP;
+    |>|
+  |>|
+  TRIAL (isAlive) |<|
+    score(crew, captain);
+  |>| VERDICT |<|
+    title("The cyclops eats everyone");
+    ECHO("Try other weapons");
+  |>|
+|>|
