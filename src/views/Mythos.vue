@@ -19,7 +19,11 @@
             @click="item.action"
           >
             <v-list-item-title v-text="item.name" />
-            <span v-if="item.shortcut" class="shortcut" v-text="item.shortcut" />
+            <span
+              v-if="item.shortcut"
+              class="shortcut"
+              v-text="item.shortcut"
+            />
           </v-list-item>
         </v-list>
       </v-menu>
@@ -59,154 +63,214 @@
       </v-btn>
     </header>
 
-    <main class="panes">
-      <section class="pane" aria-label="Editor">
-        <div class="pane-bar px-4">
-          <span class="text-truncate" v-text="filenameWithType" />
-          <span
-            v-if="hasChanges"
-            class="unsaved"
-            title="Not saved yet (Ctrl+S)"
-            role="img"
-            aria-label="Not saved yet"
-          />
-          <v-spacer />
-          <span class="position">
-            Ln {{ cursor.line }}, Col {{ cursor.column }}
-          </span>
-        </div>
-        <div class="pane-body">
-          <codemirror
-            ref="codemirror"
-            v-model="code"
-            :options="cmOptions"
-            @cursorActivity="showCursor"
-            @inputRead="suggestWhileTyping"
-          />
-        </div>
-      </section>
-
-      <section class="pane" aria-label="Results">
-        <v-tabs
-          v-model="tab"
-          class="pane-tabs"
-          height="40"
-          background-color="transparent"
-        >
-          <v-tab>Terminal</v-tab>
-          <v-tab>
-            Problems
-            <span
-              v-if="problems.length"
-              class="count"
-              :class="errors.length ? 'count-error' : 'count-warning'"
-              v-text="problems.length"
-            />
-          </v-tab>
-          <v-tab>Tokens</v-tab>
-          <v-tab>WebAssembly</v-tab>
-        </v-tabs>
-        <div class="pane-body">
-          <terminal
-            v-show="tab === 0"
-            ref="terminal"
-            :lines="lines"
-            :status="status"
-            @answer="answer"
-            @locate="locate"
-          />
-
-          <div v-if="tab === 1" class="scroll">
-            <p v-if="!problems.length" class="empty">No problems found.</p>
+    <split-panes
+      tag="main"
+      name="files-width"
+      label="Size of the list of files"
+      class="panes"
+      :hide-first="!showFiles"
+      :initial="16"
+      :min="8"
+      min-width="150px"
+    >
+      <file-list
+        slot="first"
+        :files="files"
+        :active-id="activeId"
+        @show="openFromList"
+        @rename="askName"
+        @delete="remove"
+        @new="addFile('Untitled')"
+      />
+      <split-panes
+        slot="second"
+        name="split"
+        label="Size of the editor"
+        class="panes"
+        :stacked="isStacked"
+        :initial="isStacked ? 60 : 50"
+      >
+        <section slot="first" class="pane" aria-label="Editor">
+          <div class="pane-bar">
             <button
-              v-for="(problem, index) in problems"
-              :key="index"
               type="button"
-              class="problem"
-              @click="locate(problem)"
+              class="bar-icon"
+              :title="showFiles ? 'Hide the files' : 'Show the files'"
+              :aria-label="showFiles ? 'Hide the files' : 'Show the files'"
+              :aria-expanded="String(showFiles)"
+              @click="toggleFiles"
             >
-              <v-icon
-                size="14"
-                :color="problem.code === 'warning' ? 'warning' : 'error'"
-                :aria-label="problem.code === 'warning' ? 'Warning' : 'Error'"
-              >
-                {{
-                  problem.code === "warning"
-                    ? "fa-exclamation-triangle"
-                    : "fa-times-circle"
-                }}
-              </v-icon>
-              <span class="problem-text" v-text="problem.message" />
-              <span v-if="problem.line" class="position">
-                Ln {{ problem.line }}, Col {{ problem.char_line }}
-              </span>
+              <v-icon size="14">{{
+                showFiles ? "fa-folder-open" : "fa-folder"
+              }}</v-icon>
+            </button>
+            <file-tabs
+              :files="openFiles"
+              :active-id="activeId"
+              @show="show"
+              @rename="askName"
+              @close="close"
+            />
+            <span class="position mx-4">
+              Ln {{ cursor.line }}, Col {{ cursor.column }}
+            </span>
+          </div>
+          <div class="pane-body">
+            <codemirror
+              ref="codemirror"
+              v-model="code"
+              :options="cmOptions"
+              @cursorActivity="onCursor"
+              @inputRead="suggestWhileTyping"
+              @scroll="hideParameters"
+              @blur="hideParameters"
+            />
+          </div>
+        </section>
+
+        <section slot="second" class="pane" aria-label="Results">
+          <div class="pane-bar">
+            <v-tabs
+              v-model="tab"
+              class="pane-tabs"
+              height="40"
+              background-color="transparent"
+            >
+              <v-tab>Terminal</v-tab>
+              <v-tab>
+                Problems
+                <span
+                  v-if="problems.length"
+                  class="count"
+                  :class="errors.length ? 'count-error' : 'count-warning'"
+                  v-text="problems.length"
+                />
+              </v-tab>
+              <v-tab>Tokens</v-tab>
+              <v-tab>WebAssembly</v-tab>
+            </v-tabs>
+            <button
+              v-if="!isNarrow"
+              type="button"
+              class="bar-icon"
+              :title="isStacked ? 'Move to the right' : 'Move to the bottom'"
+              :aria-label="
+                isStacked ? 'Move to the right' : 'Move to the bottom'
+              "
+              @click="moveResults"
+            >
+              <span class="dock-icon" :class="{ bottom: !isStacked }" />
             </button>
           </div>
+          <div class="pane-body">
+            <terminal
+              v-show="tab === 0"
+              ref="terminal"
+              :lines="lines"
+              :status="status"
+              @answer="answer"
+              @locate="locate"
+            />
 
-          <div v-if="tab === 2" class="scroll">
-            <p v-if="!tokens.length" class="empty">
-              Run your myth to see the tokens the lexer finds in it.
-            </p>
-            <table v-else class="tokens">
-              <thead>
-                <tr>
-                  <th>Line</th>
-                  <th>Text</th>
-                  <th>Token</th>
-                  <th>Meaning</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="(token, index) in tokens"
-                  :key="index"
-                  @click="locate({ ...token, line: token.lineno })"
+            <div v-if="tab === 1" class="scroll">
+              <p v-if="!problems.length" class="empty">No problems found.</p>
+              <button
+                v-for="(problem, index) in problems"
+                :key="index"
+                type="button"
+                class="problem"
+                @click="locate(problem)"
+              >
+                <v-icon
+                  size="14"
+                  :color="problem.code === 'warning' ? 'warning' : 'error'"
+                  :aria-label="problem.code === 'warning' ? 'Warning' : 'Error'"
                 >
-                  <td v-text="token.lineno" />
-                  <td class="code" v-text="token.value" />
-                  <td class="code" v-text="token.type" />
-                  <td v-text="token.description" />
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                  {{
+                    problem.code === "warning"
+                      ? "fa-exclamation-triangle"
+                      : "fa-times-circle"
+                  }}
+                </v-icon>
+                <span class="problem-text" v-text="problem.message" />
+                <span v-if="problem.line" class="position">
+                  <template v-if="problem.file !== file.name"
+                    >{{ problem.file }}.myth,
+                  </template>
+                  Ln {{ problem.line }}, Col {{ problem.char_line }}
+                </span>
+              </button>
+            </div>
 
-          <div v-if="tab === 3" class="scroll" tabindex="0">
-            <p v-if="!wat" class="empty">
-              Run a myth without errors to see the WebAssembly it becomes.
-            </p>
-            <pre v-else class="code px-4 py-3" v-text="wat" />
+            <div v-if="tab === 2" class="scroll">
+              <p v-if="!tokens.length" class="empty">
+                Run your myth to see the tokens the lexer finds in it.
+              </p>
+              <table v-else class="tokens">
+                <thead>
+                  <tr>
+                    <th>Line</th>
+                    <th>Text</th>
+                    <th>Token</th>
+                    <th>Meaning</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(token, index) in tokens"
+                    :key="index"
+                    @click="
+                      locate({ ...token, file: mainName, line: token.lineno })
+                    "
+                  >
+                    <td v-text="token.lineno" />
+                    <td class="code" v-text="token.value" />
+                    <td class="code" v-text="token.type" />
+                    <td v-text="token.description" />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div v-if="tab === 3" class="scroll" tabindex="0">
+              <p v-if="!wat" class="empty">
+                Run a myth without errors to see the WebAssembly it becomes.
+              </p>
+              <pre v-else class="code px-4 py-3" v-text="wat" />
+            </div>
           </div>
-        </div>
-      </section>
-    </main>
+        </section>
+      </split-panes>
+    </split-panes>
 
     <input
       ref="fileUpload"
       type="file"
       accept=".myth"
+      multiple
       class="d-none"
-      @change="uploadFile"
+      @change="uploadFiles"
     />
     <v-snackbar v-model="showNotice" timeout="2000">{{ notice }}</v-snackbar>
-    <v-dialog v-model="showDownload" width="420">
+    <v-dialog v-model="showRename" width="420">
       <v-card>
-        <v-form @submit.prevent="download">
-          <v-card-title>Download</v-card-title>
+        <v-form @submit.prevent="rename">
+          <v-card-title>Rename</v-card-title>
           <v-card-text>
             <v-text-field
-              v-if="showDownload"
-              v-model="downloadFileName"
+              v-if="showRename"
+              v-model="newName"
               autofocus
               filled
-              hide-details
               label="File name"
               suffix=".myth"
+              maxlength="100"
+              :error-messages="nameProblem"
             />
           </v-card-text>
           <v-card-actions>
             <v-spacer />
-            <v-btn text class="text-none" @click="showDownload = false">
+            <v-btn text class="text-none" @click="showRename = false">
               Cancel
             </v-btn>
             <v-btn
@@ -215,8 +279,9 @@
               class="text-none"
               depressed
               light
+              :disabled="Boolean(nameProblem)"
             >
-              Download
+              Rename
             </v-btn>
           </v-card-actions>
         </v-form>
@@ -270,28 +335,27 @@
 /* The editor and the results next to it */
 .panes {
   flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+main.panes {
+  border-top: 1px solid #3c3c3c;
 }
 .pane {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-top: 1px solid #3c3c3c;
-}
-.pane + .pane {
-  border-left: 1px solid #3c3c3c;
 }
 .pane-bar {
   display: flex;
   align-items: center;
   flex: 0 0 40px;
+  min-width: 0;
   font-size: 0.875rem;
 }
 .pane-tabs {
-  flex: 0 0 40px;
+  flex: 1;
+  min-width: 0;
 }
 .pane-tabs .v-tab {
   min-width: 0;
@@ -304,18 +368,32 @@
   min-height: 0;
   border-top: 1px solid #3c3c3c;
 }
+.bar-icon {
+  flex: none;
+  width: 40px;
+  height: 100%;
+}
+.bar-icon:hover {
+  background: #2c2c2c;
+}
+/* A small picture of where the results go */
+.dock-icon {
+  display: block;
+  width: 16px;
+  height: 14px;
+  margin: auto;
+  border: 1.5px solid #b0b0b0;
+  border-right-width: 6px;
+  border-radius: 2px;
+}
+.dock-icon.bottom {
+  border-right-width: 1.5px;
+  border-bottom-width: 6px;
+}
 .position {
   flex: none;
   color: #b0b0b0;
   font-size: 0.8125rem;
-}
-.unsaved {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  margin-left: 8px;
-  border-radius: 50%;
-  background: #ffb74d;
 }
 .count {
   min-width: 20px;
@@ -385,15 +463,6 @@
   cursor: pointer;
 }
 
-@media (max-width: 800px) {
-  .panes {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .pane + .pane {
-    border-left: 0;
-  }
-}
 @media (max-width: 480px) {
   .bar {
     gap: 0;
@@ -408,6 +477,9 @@
   }
   .run {
     width: 76px;
+  }
+  .pane-bar .position {
+    display: none;
   }
 }
 </style>

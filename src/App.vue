@@ -17,6 +17,7 @@ export default {
 /* The page fills the window, only the panes in it scroll */
 html {
   overflow: hidden !important;
+  color-scheme: dark;
 }
 .theme--dark.v-application {
   background: #1e1e1e;

@@ -16,6 +16,9 @@
 .cm-s-mbo .CodeMirror-activeline-background {
   background: #383936;
 }
+div.cm-s-mbo.CodeMirror span.CodeMirror-nonmatchingbracket {
+  color: #ff8a80;
+}
 
 .CodeMirror-overlayscroll-horizontal div,
 .CodeMirror-overlayscroll-vertical div {
@@ -70,4 +73,29 @@ li.CodeMirror-hint-active {
 .mythos-hint-detail {
   color: #bdbdbd;
   font-family: Roboto, sans-serif;
+}
+
+/* What goes between ( ) */
+.mythos-parameters {
+  position: fixed;
+  z-index: 11;
+  max-width: min(520px, 94vw);
+  padding: 6px 10px;
+  background: #1e1e1e;
+  border: 1px solid #555;
+  border-radius: 4px;
+  color: #bdbdbd;
+  font-family: Roboto, sans-serif;
+  font-size: 0.8125rem;
+  pointer-events: none;
+}
+.mythos-parameters code {
+  padding: 0;
+  background: none;
+  color: #eee;
+  font-family: "Fira Mono", monospace;
+  font-size: 0.875rem;
+}
+.mythos-parameters b {
+  color: #ffb74d;
 }

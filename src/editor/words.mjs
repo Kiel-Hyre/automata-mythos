@@ -87,6 +87,10 @@ const QUEST = /((?:^[ \t]*\?\?.*\n)*)[ \t]*\bQUEST\s+(\w+)\s*\(([^()]*)\)/gm;
 
 const all = (pattern, text) => [...text.matchAll(pattern)];
 
+/** An object without anything in it, so that a name can also be "constructor". */
+const empty = () => Object.create(null);
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
 /** Same length, but nothing in strings and comments looks like code. */
 const mask = source =>
   source.replace(STRING_OR_COMMENT, match => " ".repeat(match.length));
@@ -96,6 +100,28 @@ export const summonedBy = source =>
   all(SUMMON, source.replace(/\?\?.*/g, "")).map(([, name]) =>
     name.replace(/\.myth$/, "")
   );
+
+export const hasOlympus = source => /\bOLYMPUS\b/.test(mask(source));
+
+/**
+ * Which file does Run start with? The one in front, or when that one has no
+ * OLYMPUS a file that has one and uses it.
+ * @param {string} front the name of the file in front
+ * @param {Object<string, string>} files the text of all files by name
+ */
+export function mainFile(front, files) {
+  if (hasOlympus(files[front])) return front;
+  const uses = (name, seen = new Set()) =>
+    summonedBy(files[name]).some(other => {
+      if (other === front) return true;
+      if (!has(files, other) || seen.has(other)) return false;
+      return uses(other, seen.add(other));
+    });
+  const main = Object.keys(files).find(
+    name => hasOlympus(files[name]) && uses(name)
+  );
+  return main ?? front;
+}
 
 /** The names that a statement like GOLD a[2] = {1, 2}, b declares. */
 function declaredBy(statement, types) {
@@ -113,7 +139,7 @@ function declaredBy(statement, types) {
 
 /** Every QUEST: {name: {parameters, detail}}. The comment above it is its detail. */
 function questsIn(source) {
-  const quests = {};
+  const quests = empty();
   const code = mask(source);
   for (const { 0: match, 1: comment, 2: name, 3: inside, index } of all(
     QUEST,
@@ -143,8 +169,8 @@ function declarationsIn(source, outsideOnly, knownTypes = []) {
   const chests = all(CHEST, code);
   const own = chests.map(([, name]) => name);
   const types = [...TYPES, ...own, ...knownTypes];
-  const names = {};
-  const fields = {};
+  const names = empty();
+  const fields = empty();
 
   for (const [, chest, body] of chests) {
     names[chest] = "CHEST";
@@ -176,10 +202,7 @@ function declarationsIn(source, outsideOnly, knownTypes = []) {
   }
   if (!outsideOnly) {
     // Parameters and the names of loops
-    const inside = new RegExp(
-      `[(,]\\s*(?:${types.join("|")})\\s+(\\w+)`,
-      "g"
-    );
+    const inside = new RegExp(`[(,]\\s*(?:${types.join("|")})\\s+(\\w+)`, "g");
     for (const [, name] of all(inside, rest)) names[name] = "variable";
   }
   for (const [, name] of all(/\bQUEST\s+(\w+)/g, code)) names[name] = "QUEST";
@@ -188,9 +211,14 @@ function declarationsIn(source, outsideOnly, knownTypes = []) {
 
 /** Everything a program can use, with what it gets from other files. */
 function everythingIn(source, files) {
-  const found = { names: {}, fields: {}, quests: {}, types: [...TYPES] };
+  const found = {
+    names: empty(),
+    fields: empty(),
+    quests: empty(),
+    types: [...TYPES]
+  };
   for (const name of new Set(summonedBy(source))) {
-    if (files[name] === undefined) continue;
+    if (!has(files, name)) continue;
     const { names, fields, types } = declarationsIn(files[name], true);
     for (const [word, kind] of Object.entries(names)) {
       found.names[word] = `${kind} in ${name}`;
@@ -237,7 +265,10 @@ export function suggest(before, after, files = {}) {
   const [, file] = line.match(/^\s*SUMMON\s+"([^"]*)$/) || [];
   if (file !== undefined) {
     const names = Object.keys(files).map(name => [name, `${name}.myth`]);
-    return { typed: file, options: startingWith(file, Object.fromEntries(names)) };
+    return {
+      typed: file,
+      options: startingWith(file, Object.fromEntries(names))
+    };
   }
 
   const typed = before.match(/\w*$/)[0];
@@ -253,9 +284,7 @@ export function suggest(before, after, files = {}) {
   const code = mask(line.slice(0, line.length - typed.length)).trimEnd();
   if (code.endsWith(".")) {
     const isNumber = /(?:^|\W)\d+\.$/.test(code);
-    return isNumber
-      ? nothing
-      : { typed, options: startingWith(typed, fields) };
+    return isNumber ? nothing : { typed, options: startingWith(typed, fields) };
   }
   // Someone is making up a new name here
   const isNew = new RegExp(`\\b(?:${types.join("|")}|CHEST|QUEST)$`).test(code);
@@ -296,7 +325,7 @@ export function parameterHelp(before, after, files = {}) {
   if (!name || spaceBefore) return null;
   const start = code.slice(0, open).lastIndexOf(name);
 
-  if (PARENTHESES[name]) {
+  if (has(PARENTHESES, name)) {
     const [parameter, detail] = PARENTHESES[name];
     return { name, parameters: [parameter], active: 0, detail, start };
   }

@@ -13,7 +13,8 @@ const FAILURES = {
   9: value => `Expected BLESSED or CURSED but got "${value}"`,
   10: () => "DAY is too small, so this CHRONO would never end",
   11: value => `${value} is too big for GOLD`,
-  12: () => "This answer is too big for GOLD, which ends at 9223372036854775807",
+  12: () =>
+    "This answer is too big for GOLD, which ends at 9223372036854775807",
   13: () => "This answer is too big for SILVER",
   14: () => "This has no answer, like a root of a number below zero"
 };

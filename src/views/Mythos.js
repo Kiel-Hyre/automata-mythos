@@ -1,17 +1,30 @@
-import { codemirror } from "vue-codemirror";
+import { CodeMirror, codemirror } from "vue-codemirror";
 import { saveAs } from "file-saver";
 
+import FileList from "@/components/FileList.vue";
+import FileTabs from "@/components/FileTabs.vue";
+import SplitPanes from "@/components/SplitPanes.vue";
 import Terminal from "@/components/Terminal.vue";
-import { showSuggestions, suggestWhileTyping, toAnnotation } from "@/editor";
+import {
+  helpAtCursor,
+  hideParameters,
+  showParameters,
+  showSuggestions,
+  suggestWhileTyping,
+  toAnnotation
+} from "@/editor";
+import { hasOlympus, mainFile, summonedBy } from "@/editor/words.mjs";
+import {
+  EXAMPLES,
+  KEY,
+  freeName,
+  hasCopy,
+  loadFiles,
+  storeFiles,
+  toFile
+} from "@/files";
 import { Program } from "@/runtime/program";
-
-const unixLines = text => text.replace(/\r\n?/g, "\n");
-
-const exampleFiles = require.context("../../examples", false, /\.myth$/);
-const EXAMPLES = exampleFiles.keys().map(path => ({
-  name: path.slice(2, -".myth".length),
-  code: unixLines(exampleFiles(path))
-}));
+import { recall, remember } from "@/storage";
 
 // Tabs, in the order of Mythos.vue
 const TERMINAL = 0;
@@ -22,29 +35,32 @@ const MAX_ERRORS = 10; // in the terminal, the Problems tab has them all
 export default {
   components: {
     codemirror,
+    FileList,
+    FileTabs,
+    SplitPanes,
     Terminal
   },
   data() {
-    const code =
-      localStorage.getItem("code") ??
-      EXAMPLES.find(({ name }) => name === "hello").code;
     return {
       menus: [
         {
           name: "File",
           items: [
-            { name: "New", action: this.newCode },
+            { name: "New", action: () => this.addFile("Untitled") },
             { name: "Open...", shortcut: "Ctrl+O", action: this.open },
-            { name: "Save", shortcut: "Ctrl+S", action: this.saveChanges },
-            { name: "Download...", action: this.askFileName }
+            { name: "Rename...", action: () => this.askName(this.file) },
+            { name: "Download", action: this.download }
           ]
         },
         {
           name: "Examples",
-          items: EXAMPLES.map(({ name, code }) => ({
-            name: name.replace(/_/g, " "),
-            action: () => this.mayReplace() && this.load(name, code)
-          }))
+          // The others are only there to be summoned
+          items: [...EXAMPLES]
+            .filter(([, code]) => hasOlympus(code))
+            .map(([name]) => ({
+              name: name.replace(/_/g, " "),
+              action: () => this.openExample(name)
+            }))
         }
       ],
       cmOptions: {
@@ -53,6 +69,7 @@ export default {
         lineNumbers: true,
         gutters: ["CodeMirror-lint-markers", "CodeMirror-linenumbers"],
         lint: { getAnnotations: this.lint, async: true, delay: 400 },
+        otherFiles: () => this.otherFiles(),
         tabSize: 2,
         autofocus: true,
         lineWiseCopyCut: true,
@@ -69,20 +86,22 @@ export default {
           "Ctrl-/": "toggleComment",
           "Cmd-/": "toggleComment",
           "Ctrl-Space": showSuggestions,
+          "Shift-Ctrl-Space": cm => showParameters(cm, true),
           // Those of the page, see onKey. CodeMirror shouldn't use them too
           "Ctrl-Enter": () => {},
           "Cmd-Enter": () => {},
           F11: cm => cm.setOption("fullScreen", !cm.getOption("fullScreen")),
-          Esc: cm => cm.setOption("fullScreen", false)
+          Esc: cm => {
+            hideParameters(cm);
+            cm.setOption("fullScreen", false);
+          }
         }
       },
-      code,
-      savedCode: code,
-      // The last program that also exists as a file on the visitor's computer
-      fileCode: null,
-      filename: localStorage.getItem("name") || "Untitled",
+      ...loadFiles(), // files, openIds and activeId
       cursor: { line: 1, column: 1 },
 
+      showFiles: recall("show-files", window.innerWidth > 800),
+      isBottom: recall("results", "right") === "bottom",
       tab: TERMINAL,
       status: "idle", // see Terminal.vue
       lines: [],
@@ -90,23 +109,42 @@ export default {
       warnings: [],
       tokens: [],
       wat: "",
+      mainName: "", // the file that Run started with
 
       formatting: false,
       notice: "",
       showNotice: false,
-      showDownload: false,
-      downloadFileName: ""
+      showRename: false,
+      renamed: null,
+      newName: ""
     };
   },
   computed: {
     editor() {
       return this.$refs.codemirror.codemirror;
     },
+    file() {
+      return this.files.find(({ id }) => id === this.activeId);
+    },
+    openFiles() {
+      return this.openIds.map(id => this.files.find(file => file.id === id));
+    },
+    code: {
+      get() {
+        return this.file.code;
+      },
+      set(code) {
+        this.file.code = code;
+      }
+    },
+    isNarrow() {
+      return this.$vuetify.breakpoint.width <= 800;
+    },
+    isStacked() {
+      return this.isBottom || this.isNarrow;
+    },
     problems() {
       return this.errors.concat(this.warnings);
-    },
-    filenameWithType() {
-      return `${this.filename}.myth`;
     },
     compiling() {
       return this.status === "compiling";
@@ -114,19 +152,40 @@ export default {
     running() {
       return this.status === "running" || this.status === "waiting";
     },
-    hasChanges() {
-      return this.savedCode !== this.code;
+    nameProblem() {
+      const name = this.toName(this.newName);
+      if (!name) return "Type a name";
+      const same = this.files.find(file => file.name === name);
+      if (!same || same === this.renamed) return "";
+      return same.isLibrary
+        ? `${name}.myth is part of Mythos itself`
+        : `There already is a ${name}.myth`;
     }
   },
   methods: {
     suggestWhileTyping,
+    hideParameters,
 
-    /** Send the program to the server, to "execute", "check" or "format" it. */
-    async ask(action) {
+    /** The text of every file that can be summoned, by name. */
+    otherFiles() {
+      const others = this.files.filter(file => file !== this.file);
+      return Object.fromEntries(others.map(({ name, code }) => [name, code]));
+    },
+    /** Send a file to the server, to "execute", "check" or "format" it. */
+    async ask(action, file = this.file) {
+      const others = this.files.filter(
+        other => other !== file && !other.isLibrary
+      );
       try {
         const { data } = await this.axios.post(
           `/api/lexxer/${action}/`,
-          { raw_data: this.code },
+          {
+            raw_data: file.code,
+            name: file.name,
+            files: Object.fromEntries(
+              others.map(({ name, code }) => [name, code])
+            )
+          },
           // A request that is refused still explains why in its errors
           { validateStatus: status => status === 200 || status === 400 }
         );
@@ -146,27 +205,31 @@ export default {
     /** CodeMirror calls this when someone stops typing. */
     async lint(source, show, options, cm) {
       const isEmpty = !source.trim();
+      const { file } = this;
       const { errors, warnings } = isEmpty
         ? { errors: [], warnings: [] }
         : await this.ask("check");
       // Too late, there is a newer check on its way
-      if (cm.getValue() !== source) return;
+      if (file !== this.file || cm.getValue() !== source) return;
       this.errors = errors;
       this.warnings = warnings;
       show(
         cm,
         this.problems
-          .filter(problem => problem.line)
+          .filter(({ line, file: name }) => line && name === file.name)
           .map(problem => toAnnotation(cm, problem))
       );
     },
     async format() {
       if (this.formatting) return;
-      const source = this.code;
+      const { file } = this;
+      if (file.isLibrary)
+        return this.tell(`${file.name}.myth can't be changed`);
+      const source = file.code;
       this.formatting = true;
       const { errors, data } = await this.ask("format");
       this.formatting = false;
-      if (this.code !== source) return;
+      if (file !== this.file || file.code !== source) return;
       if (errors.length) {
         this.errors = errors;
         this.warnings = [];
@@ -202,8 +265,10 @@ export default {
       this.clearResults();
       this.status = "compiling";
       this.tab = TERMINAL;
-      const name = this.filenameWithType;
-      const { errors, warnings, data } = await this.ask("execute");
+      const main = this.fileToRun();
+      const name = `${main.name}.myth`;
+      this.mainName = main.name;
+      const { errors, warnings, data } = await this.ask("execute", main);
 
       this.errors = errors;
       this.warnings = warnings;
@@ -220,17 +285,21 @@ export default {
 
       this.lines.push({ kind: "note", text: `Running ${name}` });
 
-      const wasm = Uint8Array.from(atob(data.wasm), char =>
-        char.charCodeAt(0)
-      );
+      const wasm = Uint8Array.from(atob(data.wasm), char => char.charCodeAt(0));
       this.program = new Program(wasm, {
         onLines: lines => {
           this.lines = this.lines.concat(Object.freeze(lines));
         },
-        onResult: this.finish
+        onResult: result =>
+          this.finish({ ...result, file: data.files[result.file] })
       });
       this.status = "running";
       this.program.start();
+    },
+    fileToRun() {
+      const files = { ...this.otherFiles(), [this.file.name]: this.code };
+      const name = mainFile(this.file.name, files);
+      return this.files.find(file => file.name === name);
     },
     showErrors(errors) {
       this.status = "failed";
@@ -248,13 +317,15 @@ export default {
         text: "Not run, because it didn't compile."
       });
     },
-    withLine({ line, message }) {
-      return line ? `Line ${line}: ${message}` : message;
+    withLine({ file, line, message }) {
+      if (!line) return message;
+      const isMain = file === this.mainName;
+      return `${isMain ? "Line" : `${file}.myth, line`} ${line}: ${message}`;
     },
-    finish({ type, message, line, char_line }) {
+    finish({ type, message, file, line, char_line }) {
       this.status = type;
       if (type !== "failed") return;
-      const error = { code: "runtime", line, char_line, message };
+      const error = { code: "runtime", file, line, char_line, message };
       this.errors = [error];
       this.lines = this.lines.concat({
         ...error,
@@ -280,78 +351,171 @@ export default {
 
     // Files
 
-    /** This page keeps one program, so ask before that one is lost. */
-    mayReplace() {
-      const hasCopy =
-        !this.code.trim() ||
-        this.code === this.fileCode ||
-        EXAMPLES.some(({ code }) => code === this.code);
-      return (
-        hasCopy ||
-        confirm(
-          `This page keeps one program at a time. Replace ${this.filenameWithType}?\n\n` +
-            "Download it first if you want to keep it."
-        )
-      );
+    /** Put a file in front, in the editor and in the tabs. */
+    show(file) {
+      if (!this.docs.has(file.id)) {
+        this.docs.set(file.id, new CodeMirror.Doc(file.code, "mythos"));
+      }
+      if (!this.openIds.includes(file.id)) this.openIds.push(file.id);
+      this.activeId = file.id;
+      const cm = this.editor;
+      if (cm.getDoc() !== this.docs.get(file.id)) {
+        cm.closeHint();
+        hideParameters(cm);
+        cm.swapDoc(this.docs.get(file.id));
+        cm.setOption("readOnly", file.isLibrary);
+        this.errors = [];
+        this.warnings = [];
+        cm.performLint();
+      }
+      cm.focus();
+      this.showCursor();
     },
-    load(name, code) {
-      this.stop();
-      this.clearResults();
-      this.status = "idle";
-      this.tab = TERMINAL;
-      this.rename(name);
-      this.code = unixLines(code);
-      this.editor.setValue(this.code);
-      this.editor.clearHistory();
-      this.editor.focus();
-      this.store();
+    addFile(name, code, copy) {
+      const file = toFile(freeName(name, this.files), code, copy);
+      this.files.push(file);
+      this.show(file);
     },
-    rename(name) {
-      this.filename = name;
-      localStorage.setItem("name", name);
+    openExample(name) {
+      const code = EXAMPLES.get(name);
+      // What it summons has to be there too
+      for (const other of summonedBy(code)) {
+        const isThere = this.files.some(file => file.name === other);
+        if (!isThere && EXAMPLES.has(other)) this.openExample(other);
+      }
+      const open = this.files.find(file => file.code === code);
+      if (open) this.show(open);
+      else this.addFile(name, code);
     },
-    store() {
-      localStorage.setItem("code", this.code);
-      this.savedCode = this.code;
+    openFromList(file) {
+      this.show(file);
+      // There it is in the way
+      if (this.isNarrow) this.showFiles = false;
     },
-    saveChanges() {
-      this.store();
-      this.tell("Saved in this browser");
+    /** Take away the tab, the file stays in the project. */
+    close(file) {
+      const index = this.openIds.indexOf(file.id);
+      this.openIds.splice(index, 1);
+      if (file === this.file) {
+        this.show(this.openFiles[index] || this.openFiles[index - 1]);
+      }
     },
-    newCode() {
-      if (this.mayReplace()) this.load("Untitled", "");
+    remove(file) {
+      const maybeLost =
+        `Delete ${file.name}.myth? It can't be brought back, so download it ` +
+        "first if you want to keep it.";
+      if (!hasCopy(file) && !confirm(maybeLost)) return;
+      if (this.openIds.length > 1) {
+        if (this.openIds.includes(file.id)) this.close(file);
+      } else if (file === this.file) {
+        const next = this.files.find(
+          other => other !== file && !other.isLibrary
+        );
+        if (next) this.show(next);
+        else this.addFile("Untitled");
+        this.close(file);
+      }
+      this.files.splice(this.files.indexOf(file), 1);
+      this.docs.delete(file.id);
     },
     open() {
-      if (this.mayReplace()) this.$refs.fileUpload.click();
+      this.$refs.fileUpload.click();
     },
-    uploadFile() {
-      const file = this.$refs.fileUpload.files[0];
+    async uploadFiles() {
+      const files = [...this.$refs.fileUpload.files];
       // Forget the choice, so the same file can be opened again
-      const forget = () => (this.$refs.fileUpload.value = "");
-      if (!file || !file.name.endsWith(".myth")) return forget();
-
-      const reader = new FileReader();
-      reader.onload = () => {
-        this.load(file.name.slice(0, -".myth".length), reader.result);
-        this.fileCode = this.code;
-        forget();
-      };
-      reader.readAsText(file);
-    },
-    askFileName() {
-      this.downloadFileName = this.filename;
-      this.showDownload = true;
+      this.$refs.fileUpload.value = "";
+      for (const file of files) {
+        if (!file.name.endsWith(".myth")) {
+          this.tell(`${file.name} is not a .myth file`);
+          continue;
+        }
+        const name = this.toName(file.name);
+        const text = await file.text();
+        const { code } = toFile("", text);
+        const open = this.files.find(other => other.name === name);
+        if (!open) {
+          this.addFile(name, text, text);
+          continue;
+        }
+        this.show(open);
+        if (open.isLibrary || open.code === code) continue;
+        if (confirm(`There already is a ${name}.myth here. Replace it?`)) {
+          this.editor.setValue(code);
+          open.copy = code;
+        }
+      }
     },
     download() {
-      this.rename(this.downloadFileName.trim() || "Untitled");
-      saveAs(
-        new File([this.code], this.filenameWithType, {
-          type: "text/plain;charset=utf-8"
-        })
-      );
-      this.store();
-      this.fileCode = this.code;
-      this.showDownload = false;
+      const { file } = this;
+      const type = "text/plain;charset=utf-8";
+      saveAs(new File([file.code], `${file.name}.myth`, { type }));
+      file.copy = file.code;
+    },
+    /** What someone typed, without what can't be in the name of a file. */
+    toName(text) {
+      return text
+        .trim()
+        .replace(/\.myth$/, "")
+        .replace(/[~"#%&*:<>?/\\{|}]+/g, "")
+        .trim();
+    },
+    askName(file) {
+      if (file.isLibrary)
+        return this.tell(`${file.name}.myth can't be changed`);
+      this.renamed = file;
+      this.newName = file.name;
+      this.showRename = true;
+    },
+    rename() {
+      if (this.nameProblem) return;
+      this.renamed.name = this.toName(this.newName);
+      this.showRename = false;
+      this.editor.performLint();
+    },
+    store() {
+      clearTimeout(this.storing);
+      const isKept = storeFiles(this.files, this.openIds, this.activeId);
+      if (!isKept && !this.isWarned) {
+        this.isWarned = true;
+        this.tell("This browser can't keep your files. Download them");
+      }
+      return isKept;
+    },
+    saveChanges() {
+      if (this.store()) this.tell("Saved in this browser");
+    },
+    /** This page is also open somewhere else and changed there: take it over. */
+    takeOver({ key }) {
+      if (key !== KEY) return;
+      const { files } = loadFiles();
+      const old = this.files;
+      this.files = files.map(file => {
+        const same = old.find(({ name }) => name === file.name);
+        if (!same) return file;
+        if (same.code !== file.code) {
+          same.code = file.code;
+          if (this.docs.has(same.id)) {
+            this.docs.get(same.id).setValue(file.code);
+          }
+        }
+        return same;
+      });
+      const isThere = id => this.files.some(file => file.id === id);
+      this.openIds = this.openIds.filter(isThere);
+      if (!isThere(this.activeId)) {
+        this.show(
+          this.files.find(({ id }) => id === this.openIds[0]) || this.files[0]
+        );
+      }
+    },
+    toggleFiles() {
+      this.showFiles = !this.showFiles;
+      remember("show-files", this.showFiles);
+    },
+    moveResults() {
+      this.isBottom = !this.isBottom;
+      remember("results", this.isBottom ? "bottom" : "right");
     },
 
     // Moving around
@@ -360,13 +524,19 @@ export default {
       this.notice = notice;
       this.showNotice = true;
     },
-    locate({ line, char_line }) {
+    locate({ file: name, line, char_line }) {
       if (!line) return;
-      this.editor.focus();
+      const file = this.files.find(other => other.name === name);
+      if (!file) return; // renamed or deleted since then
+      this.show(file);
       this.editor.setCursor({ line: line - 1, ch: char_line - 1 });
     },
-    showCursor(cm) {
-      const { line, ch } = cm.getCursor();
+    onCursor(cm) {
+      this.showCursor();
+      if (cm.hasFocus()) helpAtCursor(cm);
+    },
+    showCursor() {
+      const { line, ch } = this.editor.getCursor();
       this.cursor = { line: line + 1, column: ch + 1 };
     },
     onKey(event) {
@@ -387,24 +557,37 @@ export default {
     }
   },
   watch: {
-    downloadFileName(name) {
-      // Characters that can't be in the name of a file
-      const allowed = name.replace(/[~"#%&*:<>?/\\{|}]+/g, "");
-      if (allowed !== name) {
-        this.$nextTick(() => (this.downloadFileName = allowed));
+    files: {
+      deep: true,
+      handler() {
+        clearTimeout(this.storing);
+        this.storing = setTimeout(this.store, 300);
       }
     },
+    openIds: "store",
+    activeId: "store",
     tab(tab) {
       // A hidden terminal can't scroll
       if (tab === TERMINAL) this.$refs.terminal.showEnd();
+    },
+    isStacked() {
+      this.$refs.terminal.showEnd();
     }
+  },
+  created() {
+    // A CodeMirror document for each file, with its own cursor and undo
+    this.docs = new Map();
   },
   mounted() {
     window.addEventListener("keydown", this.onKey);
-    this.editor.clearHistory();
+    window.addEventListener("pagehide", this.store);
+    window.addEventListener("storage", this.takeOver);
+    this.show(this.file);
   },
   beforeDestroy() {
     window.removeEventListener("keydown", this.onKey);
+    window.removeEventListener("pagehide", this.store);
+    window.removeEventListener("storage", this.takeOver);
     this.stop();
   }
 };

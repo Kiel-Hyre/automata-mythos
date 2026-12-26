@@ -21,7 +21,7 @@ import "codemirror/addon/hint/show-hint.css";
 import "codemirror/addon/lint/lint.css";
 import "./editor.css";
 
-import { WORDS, suggest } from "./words.mjs";
+import { WORDS, parameterHelp, suggest } from "./words.mjs";
 
 const ATOMS = ["BLESSED", "CURSED", "NONE"];
 const KEYWORDS = Object.keys(WORDS).filter(word => !ATOMS.includes(word));
@@ -41,6 +41,19 @@ CodeMirror.defineSimpleMode("mythos", {
   meta: { dontIndentStates: ["comment"], lineComment: "??" }
 });
 
+// Gives the other files, by name, for the names that SUMMON brings in
+CodeMirror.defineOption("otherFiles", () => ({}));
+
+/** The program before and after the cursor, and the other files. */
+function around(cm) {
+  const cursor = cm.getCursor();
+  return [
+    cm.getRange(CodeMirror.Pos(0, 0), cursor),
+    cm.getRange(cursor, CodeMirror.Pos(cm.lastLine())),
+    cm.getOption("otherFiles")()
+  ];
+}
+
 function drawHint(element, _, { text, detail }) {
   const description = document.createElement("span");
   description.className = "mythos-hint-detail";
@@ -50,11 +63,7 @@ function drawHint(element, _, { text, detail }) {
 
 function hint(cm) {
   const to = cm.getCursor();
-  const end = CodeMirror.Pos(cm.lastLine());
-  const { typed, options } = suggest(
-    cm.getRange(CodeMirror.Pos(0, 0), to),
-    cm.getRange(to, end)
-  );
+  const { typed, options } = suggest(...around(cm));
   return {
     list: options.map(option => ({ ...option, render: drawHint })),
     from: CodeMirror.Pos(to.line, to.ch - typed.length),
@@ -86,6 +95,78 @@ export function showSuggestions(cm) {
 export function suggestWhileTyping(cm, { origin, text }) {
   if (cm.state.completionActive || origin !== "+input") return;
   if (text.length === 1 && /[A-Za-z_.]$/.test(text[0])) showSuggestions(cm);
+}
+
+/**
+ * Tell what goes between the ( ) around the cursor. It appears where a value is
+ * still missing, and stays until the cursor leaves the ( ).
+ */
+export function showParameters(cm, always = false) {
+  const [before, after, files] = around(cm);
+  const { state } = cm;
+  const isMissing =
+    /[(,]\s*$/.test(before) && /^[ \t]*(?:[),;\n]|$)/.test(after);
+  const help =
+    always || isMissing || state.parameters
+      ? parameterHelp(before, after, files)
+      : null;
+  if (!help) {
+    hideParameters(cm);
+    return;
+  }
+  if (!state.parameters) {
+    state.parameters = document.createElement("div");
+    state.parameters.className = "mythos-parameters";
+    state.parameters.setAttribute("role", "status");
+    document.body.append(state.parameters);
+  }
+  drawParameters(state.parameters, help);
+
+  const cursor = cm.getCursor();
+  const start = cm.posFromIndex(help.start);
+  const { left, top } = cm.charCoords(
+    start.line === cursor.line ? start : cursor,
+    "window"
+  );
+  const box = cm.getWrapperElement().getBoundingClientRect();
+  if (top < box.top || top > box.bottom) return hideParameters(cm);
+  const { offsetWidth, offsetHeight, style } = state.parameters;
+  const room = window.innerWidth - offsetWidth - 8;
+  style.left = `${Math.max(8, Math.min(Math.max(left, box.left), room))}px`;
+  style.top = `${top - offsetHeight - 4}px`;
+}
+
+export function hideParameters(cm) {
+  if (cm.state.parameters) cm.state.parameters.remove();
+  cm.state.parameters = null;
+}
+
+function drawParameters(element, { name, parameters, active, detail }) {
+  const code = document.createElement("code");
+  code.append(`${name}(`);
+  parameters.forEach((parameter, index) => {
+    const part = document.createElement(index === active ? "b" : "span");
+    part.textContent = parameter;
+    code.append(index ? ", " : "", part);
+  });
+  code.append(")");
+  const text = document.createElement("div");
+  text.textContent = parameters.length ? detail : detail || "Takes no values.";
+  element.replaceChildren(code, text);
+}
+
+/** Help with what is missing at the cursor: a value, or the name of a file. */
+export function helpAtCursor(cm) {
+  showParameters(cm);
+  const { line, ch } = cm.getCursor();
+  const text = cm.getLine(line);
+  if (
+    !cm.state.completionActive &&
+    /^\s*SUMMON\s+"$/.test(text.slice(0, ch)) &&
+    text[ch] === '"'
+  ) {
+    showSuggestions(cm);
+  }
 }
 
 /** Turn an error or warning of the compiler into an underlined word. */
