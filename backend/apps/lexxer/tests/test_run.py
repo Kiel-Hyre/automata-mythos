@@ -32,7 +32,6 @@ class ExpressionTests(RunTestCase):
             ('0', '0'),
             ('9223372036854775807', '9223372036854775807'),
             ('-9223372036854775807 - 1', '-9223372036854775808'),
-            ('(-9223372036854775807 - 1) / -1', '-9223372036854775808'),
             ('2 ^ 62', '4611686018427387904'),
             ('3 ^ 0', '1'),
             ('--5', '5'))
@@ -58,10 +57,7 @@ class ExpressionTests(RunTestCase):
             ('2.0 ^ -1', '0.5'),
             ('123456789012345.5', '123456789012345.5'),
             ('10.0 ^ 15', '1.0e+15'),
-            ('1.5 * 10.0 ^ 20', '1.5e+20'),
-            ('10.0 ^ 400', 'inf'),
-            ('-(10.0 ^ 400)', '-inf'),
-            ('(-1.0) ^ 0.5', 'nan'))
+            ('1.5 * 10.0 ^ 20', '1.5e+20'))
 
     def test_songs(self):
         self.check(
@@ -426,7 +422,7 @@ class FailureTests(RunTestCase):
                 ('GOLD n = -2;\nECHO(2 ^ n);', 'negative power', 3),
                 ('ECHO(toGold("4x"));', 'Expected a GOLD number but got "4x"', 2),
                 ('ECHO(toGold(10.0 ^ 30));', '1.0e+30 is too big for GOLD', 2),
-                ('GOLD d;\nCHRONO (GOLD i PAST 1 FUTURE 2 DAY d) |<| |>|', 'DAY is 0', 3)):
+                ('GOLD d;\nCHRONO (GOLD i PAST 1 FUTURE 2 DAY d) |<| |>|', 'DAY is too small', 3)):
             with self.subTest(body):
                 self.assertFails(olympus(body), message, line)
         self.assertFails(chest + olympus('Box b;\nb.inner.n = 1;'), 'This CHEST is NONE', 4)

@@ -14,11 +14,7 @@ from .datatypes import (
 from .runtime import DATA_START, FAILURES, SCRATCH_END, load_runtime
 from .wasm import Function, Module
 
-ARITHMETIC = {'+': 'add', '-': 'sub', '*': 'mul'}
-CHECKED = {
-    GOLD: {'/': '$gold_div', '%': '$gold_mod', '^': '$gold_pow'},
-    SILVER: {'/': '$silver_div', '%': '$silver_mod'},
-}
+ARITHMETIC = {'+': 'add', '-': 'sub', '*': 'mul', '/': 'div', '%': 'mod', '^': 'pow'}
 COMPARE = {'==': 'eq', '!=': 'ne', '<': 'lt', '>': 'gt', '<=': 'le', '>=': 'ge'}
 
 
@@ -410,15 +406,7 @@ class CodeGenerator:
         if node.day and constant_number(node.day) is None:
             self.emit('local.get', day)
             self.emit(*zero)
-            self.emit(wasm + '.eq')
-            self.emit('if', self.label('never_moves'))
-            self.emit('i32.const', FAILURES['DAY_ZERO'])
-            self.position(node.day)
-            self.emit('i32.const', 0)
-            self.emit('call', '$fail')
-            self.emit('unreachable')
-            self.emit('end')
-
+            self.never_moves(node, wasm)
         with self.loop() as (stop, skip):
             # Counting up it stops above FUTURE, counting down below it.
             for op in ('gt', 'lt'):
@@ -431,10 +419,36 @@ class CodeGenerator:
             self.emit('select')
             self.emit('br_if', stop)
             self.loop_body(stop, skip, node.body)
-            with self.store(target):
+            with self.temporary(wasm) as following:
                 self.expr(target)
                 self.emit('local.get', day)
                 self.emit(wasm + '.add')
+                self.emit('local.tee', following)
+                self.expr(target)
+                self.never_moves(node, wasm)
+                if wasm == 'i64':
+                    # Past the last GOLD there is, so past FUTURE too
+                    for operand in (lambda: self.expr(target), lambda: self.emit('local.get', day)):
+                        self.emit('local.get', following)
+                        operand()
+                        self.emit('i64.xor')
+                    self.emit('i64.and')
+                    self.emit('i64.const', 0)
+                    self.emit('i64.lt_s')
+                    self.emit('br_if', stop)
+                with self.store(target):
+                    self.emit('local.get', following)
+
+    def never_moves(self, node, wasm):
+        """Stop the program when the two values on the stack are the same."""
+        self.emit(wasm + '.eq')
+        self.emit('if', self.label('never_moves'))
+        self.emit('i32.const', FAILURES['DAY_TOO_SMALL'])
+        self.position(node.day or node)
+        self.emit('i32.const', 0)
+        self.emit('call', '$fail')
+        self.emit('unreachable')
+        self.emit('end')
 
     def emit_Hermes(self, node):
         source = self.local('source', 'i32')
@@ -588,10 +602,12 @@ class CodeGenerator:
         elif node.type is SILVER:
             self.expr(node.operand)
             self.emit('f64.neg')
+        elif isinstance(node.operand, n.Num):
+            self.emit('i64.const', -int(node.operand.text))
         else:
             self.emit('i64.const', 0)
             self.expr(node.operand)
-            self.emit('i64.sub')
+            self.operate(node, '-', GOLD)
 
     def expr_Binary(self, node):
         self.expr(node.left)
@@ -618,13 +634,18 @@ class CodeGenerator:
         """Apply + - * / % ^ to the two values on the stack."""
         if type is SONG:
             self.emit('call', '$song_join')
-        elif op in ARITHMETIC:
-            self.emit(f'{type.wasm}.{ARITHMETIC[op]}')
+            return
+        name = ARITHMETIC[op]
+        if type is SILVER and op in '+-*':
+            self.emit('f64.' + name)
         elif type is SILVER and op == '^':
             self.emit('call', '$pow')
         else:
             self.position(node)
-            self.emit('call', CHECKED[type][op])
+            self.emit('call', f'${type}_{name}'.lower())
+        if type is SILVER:
+            self.position(node)
+            self.emit('call', '$silver_check')
 
     def compare(self, op, type):
         if type is SONG:

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, fields
 from typing import Any, List, Optional
 
 
-@dataclass
+@dataclass(eq=False)
 class Node:
     line: int
     char_line: int
@@ -20,88 +20,88 @@ class Node:
 
 # Expressions. ``type`` is always filled in by the checker.
 
-@dataclass
+@dataclass(eq=False)
 class Expr(Node):
     type: Any = field(default=None, init=False)
 
 
-@dataclass
+@dataclass(eq=False)
 class Num(Expr):
     text: str
 
 
-@dataclass
+@dataclass(eq=False)
 class Text(Expr):
     value: str
 
 
-@dataclass
+@dataclass(eq=False)
 class Bool(Expr):
     value: bool
 
 
-@dataclass
+@dataclass(eq=False)
 class Nothing(Expr):
     """NONE"""
 
 
-@dataclass
+@dataclass(eq=False)
 class Name(Expr):
     name: str
     symbol: Any = field(default=None, init=False)  # checker
 
 
-@dataclass
+@dataclass(eq=False)
 class Call(Expr):
     name: str
     args: List[Expr]
     target: Any = field(default=None, init=False)  # checker
 
 
-@dataclass
+@dataclass(eq=False)
 class Index(Expr):
     base: Expr
     index: Expr
 
 
-@dataclass
+@dataclass(eq=False)
 class Field(Expr):
     base: Expr
     name: str
 
 
-@dataclass
+@dataclass(eq=False)
 class Unary(Expr):
     op: str
     operand: Expr
 
 
-@dataclass
+@dataclass(eq=False)
 class Binary(Expr):
     op: str
     left: Expr
     right: Expr
 
 
-@dataclass
+@dataclass(eq=False)
 class Convert(Expr):
     """Added by the checker where a value changes type by itself."""
     value: Expr
 
 
-@dataclass
+@dataclass(eq=False)
 class ArrayLit(Node):
     items: List[Any]  # Expr or ArrayLit
 
 
 # Declarations
 
-@dataclass
+@dataclass(eq=False)
 class TypeName(Node):
     name: str
 
 
-@dataclass
+@dataclass(eq=False)
 class Var(Node):
     """One name in a declaration such as ``GOLD a = 1, b[3];``"""
     name: str
@@ -112,7 +112,7 @@ class Var(Node):
     symbol: Any = field(default=None, init=False)  # checker
 
 
-@dataclass
+@dataclass(eq=False)
 class Param(Node):
     type_name: TypeName
     name: str
@@ -120,13 +120,13 @@ class Param(Node):
     symbol: Any = field(default=None, init=False)  # checker
 
 
-@dataclass
+@dataclass(eq=False)
 class Chest(Node):
     name: str
     fields: List[Var]
 
 
-@dataclass
+@dataclass(eq=False)
 class Quest(Node):
     name: str
     params: List[Param]
@@ -137,53 +137,53 @@ class Quest(Node):
 
 # Statements
 
-@dataclass
+@dataclass(eq=False)
 class Declare(Node):
     vars: List[Var]
 
 
-@dataclass
+@dataclass(eq=False)
 class Assign(Node):
     target: Expr
     op: Optional[str]  # '+' for +=, None for a plain =
     value: Expr
 
 
-@dataclass
+@dataclass(eq=False)
 class ExprStatement(Node):
     value: Expr
 
 
-@dataclass
+@dataclass(eq=False)
 class Offer(Node):
     target: Expr
 
 
-@dataclass
+@dataclass(eq=False)
 class Echo(Node):
     value: Optional[Expr]
 
 
-@dataclass
+@dataclass(eq=False)
 class Trial(Node):
     branches: List[Any]  # (condition, statements) for TRIAL and each RETRIAL
     verdict: Optional[List[Node]]
 
 
-@dataclass
+@dataclass(eq=False)
 class Head(Node):
     value: Expr
     body: List[Node]
 
 
-@dataclass
+@dataclass(eq=False)
 class Hydra(Node):
     subject: Expr
     heads: List[Head]
     slain: Optional[List[Node]]
 
 
-@dataclass
+@dataclass(eq=False)
 class Chrono(Node):
     target: Any  # Var for a new name, Expr for an existing one
     past: Expr
@@ -192,30 +192,30 @@ class Chrono(Node):
     body: List[Node]
 
 
-@dataclass
+@dataclass(eq=False)
 class Hermes(Node):
     target: Any  # Var for a new name, Expr for an existing one
     source: Expr
     body: List[Node]
 
 
-@dataclass
+@dataclass(eq=False)
 class Prophecy(Node):
     condition: Expr
     body: List[Node]
 
 
-@dataclass
+@dataclass(eq=False)
 class Jump(Node):
     word: str  # STOP, SKIP or CHOP
 
 
-@dataclass
+@dataclass(eq=False)
 class Bestow(Node):
     value: Optional[Expr]
 
 
-@dataclass
+@dataclass(eq=False)
 class Program(Node):
     chests: List[Chest]
     quests: List[Quest]

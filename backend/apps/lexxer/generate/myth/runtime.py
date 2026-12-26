@@ -30,8 +30,11 @@ FAILURES = {
     'NOT_GOLD': 7,
     'NOT_SILVER': 8,
     'NOT_FATE': 9,
-    'DAY_ZERO': 10,
+    'DAY_TOO_SMALL': 10,
     'TOO_BIG': 11,
+    'GOLD_OVERFLOW': 12,
+    'SILVER_OVERFLOW': 13,
+    'NO_ANSWER': 14,
 }
 
 IMPORTS = '''
@@ -179,19 +182,141 @@ func $open_chest (param $chest i32) (param $line i32) (param $col i32) (result i
   end
   local.get $chest
 
+;; Whole numbers that no longer fit would silently start again at the other end,
+;; so every sum looks at its answer. Adding went wrong when both numbers have
+;; the same sign and the answer has the other one.
+func $gold_add (param $a i64) (param $b i64) (param $line i32) (param $col i32) (result i64) (local $answer i64)
+  local.get $a
+  local.get $b
+  i64.add
+  local.tee $answer
+  local.get $a
+  i64.xor
+  local.get $answer
+  local.get $b
+  i64.xor
+  i64.and
+  i64.const 0
+  i64.lt_s
+  if $wrong
+    local.get $line
+    local.get $col
+    call $gold_overflow
+  end
+  local.get $answer
+
+func $gold_sub (param $a i64) (param $b i64) (param $line i32) (param $col i32) (result i64) (local $answer i64)
+  local.get $a
+  local.get $b
+  i64.sub
+  local.tee $answer
+  local.get $a
+  i64.xor
+  local.get $a
+  local.get $b
+  i64.xor
+  i64.and
+  i64.const 0
+  i64.lt_s
+  if $wrong
+    local.get $line
+    local.get $col
+    call $gold_overflow
+  end
+  local.get $answer
+
+func $gold_mul (param $a i64) (param $b i64) (param $line i32) (param $col i32) (result i64) (local $answer i64)
+  local.get $a
+  local.get $b
+  i64.mul
+  local.set $answer
+  ;; two numbers of up to 32 bits always fit
+  local.get $a
+  i64.const 2147483648
+  i64.add
+  local.get $b
+  i64.const 2147483648
+  i64.add
+  i64.or
+  i64.const 4294967296
+  i64.lt_u
+  if $small
+    local.get $answer
+    return
+  end
+  local.get $a
+  i64.const -1
+  i64.eq
+  if $negate
+    i64.const 0
+    local.get $b
+    local.get $line
+    local.get $col
+    call $gold_sub
+    return
+  end
+  local.get $a
+  i64.eqz
+  if $nothing
+    i64.const 0
+    return
+  end
+  local.get $answer
+  local.get $a
+  i64.div_s
+  local.get $b
+  i64.ne
+  if $wrong
+    local.get $line
+    local.get $col
+    call $gold_overflow
+  end
+  local.get $answer
+
+func $gold_overflow (param $line i32) (param $col i32)
+  i32.const GOLD_OVERFLOW
+  local.get $line
+  local.get $col
+  i32.const 0
+  call $fail
+  unreachable
+
+;; every answer in SILVER goes through here, so there is no inf or nan
+func $silver_check (param $answer f64) (param $line i32) (param $col i32) (result f64)
+  local.get $answer
+  local.get $answer
+  f64.sub
+  f64.const 0
+  f64.ne
+  if $wrong
+    i32.const SILVER_OVERFLOW
+    i32.const NO_ANSWER
+    local.get $answer
+    local.get $answer
+    f64.eq
+    select
+    local.get $line
+    local.get $col
+    i32.const 0
+    call $fail
+    unreachable
+  end
+  local.get $answer
+
 func $gold_div (param $a i64) (param $b i64) (param $line i32) (param $col i32) (result i64)
   local.get $b
   local.get $line
   local.get $col
   call $not_zero
-  ;; the one division whose answer does not fit is a trap, so avoid it
   local.get $b
   i64.const -1
   i64.eq
   if $negate (result i64)
     i64.const 0
     local.get $a
-    i64.sub
+    local.get $line
+    local.get $col
+    call $gold_sub
   else
     local.get $a
     local.get $b
@@ -271,17 +396,23 @@ func $gold_pow (param $base i64) (param $power i64) (param $line i32) (param $co
       if $odd
         local.get $result
         local.get $base
-        i64.mul
+        local.get $line
+        local.get $col
+        call $gold_mul
         local.set $result
       end
-      local.get $base
-      local.get $base
-      i64.mul
-      local.set $base
       local.get $power
       i64.const 1
       i64.shr_u
-      local.set $power
+      local.tee $power
+      i64.eqz
+      br_if $done
+      local.get $base
+      local.get $base
+      local.get $line
+      local.get $col
+      call $gold_mul
+      local.set $base
       br $next
     end
   end
@@ -375,132 +506,90 @@ func $gold_to_song (param $value i64) (result i32) (local $negative i32)
 
 func $silver_to_song (param $value f64) (result i32) (local $negative i32) (local $power i64) (local $whole i64) (local $part i64) (local $digits i32)
   local.get $value
-  local.get $value
-  f64.ne
-  if $not_a_number
-    i32.const 110
-    call $put
-    i32.const 97
-    call $put
-    i32.const 110
-    call $put
-    call $take_scratch
-    return
-  end
-  local.get $value
   f64.const 0
   f64.lt
   local.set $negative
   local.get $value
   f64.abs
-  local.tee $value
-  f64.const inf
-  f64.eq
-  if $endless
-    i32.const 102
-    call $put
-    i32.const 110
-    call $put
-    i32.const 105
-    call $put
-  else
-    ;; from 1e15 up, write it as 1.5e+20
-    local.get $value
-    f64.const 1e15
-    f64.ge
-    if $scientific
-      loop $shrink
-        local.get $value
-        f64.const 10
-        f64.div
-        local.set $value
-        local.get $power
-        i64.const 1
-        i64.add
-        local.set $power
-        local.get $value
-        f64.const 9.999995
-        f64.ge
-        br_if $shrink
-      end
-    end
-    local.get $value
-    f64.floor
-    i64.trunc_f64_s
-    local.set $whole
-    local.get $value
-    local.get $value
-    f64.floor
-    f64.sub
-    f64.const 100000
-    f64.mul
-    f64.nearest
-    i64.trunc_f64_s
-    local.tee $part
-    i64.const 100000
-    i64.eq
-    if $carry
-      i64.const 0
-      local.set $part
-      local.get $whole
+  local.set $value
+  ;; from 1e15 up, write it as 1.5e+20
+  local.get $value
+  f64.const 1e15
+  f64.ge
+  if $scientific
+    loop $shrink
+      local.get $value
+      f64.const 10
+      f64.div
+      local.set $value
+      local.get $power
       i64.const 1
       i64.add
-      local.set $whole
+      local.set $power
+      local.get $value
+      f64.const 9.999995
+      f64.ge
+      br_if $shrink
     end
-    local.get $power
-    i64.eqz
-    i32.eqz
-    if $exponent
-      local.get $power
-      call $put_number
-      i32.const 43
-      call $put
-      i32.const 101
-      call $put
-    end
-    ;; no minus sign on something that shows as 0.0
+  end
+  local.get $value
+  f64.floor
+  i64.trunc_f64_s
+  local.set $whole
+  local.get $value
+  local.get $value
+  f64.floor
+  f64.sub
+  f64.const 100000
+  f64.mul
+  f64.nearest
+  i64.trunc_f64_s
+  local.tee $part
+  i64.const 100000
+  i64.eq
+  if $carry
+    i64.const 0
+    local.set $part
     local.get $whole
-    local.get $part
+    i64.const 1
     i64.add
-    i64.eqz
-    if $nothing
-      i32.const 0
-      local.set $negative
-    end
-    ;; drop zeros from the end, but keep one digit after the dot
-    i32.const 5
-    local.set $digits
-    block $trimmed
-      loop $trim
-        local.get $digits
-        i32.const 1
-        i32.eq
-        br_if $trimmed
-        local.get $part
-        i64.const 10
-        i64.rem_u
-        i64.eqz
-        i32.eqz
-        br_if $trimmed
-        local.get $part
-        i64.const 10
-        i64.div_u
-        local.set $part
-        local.get $digits
-        i32.const 1
-        i32.sub
-        local.set $digits
-        br $trim
-      end
-    end
-    loop $fraction
+    local.set $whole
+  end
+  local.get $power
+  i64.eqz
+  i32.eqz
+  if $exponent
+    local.get $power
+    call $put_number
+    i32.const 43
+    call $put
+    i32.const 101
+    call $put
+  end
+  ;; no minus sign on something that shows as 0.0
+  local.get $whole
+  local.get $part
+  i64.add
+  i64.eqz
+  if $nothing
+    i32.const 0
+    local.set $negative
+  end
+  ;; drop zeros from the end, but keep one digit after the dot
+  i32.const 5
+  local.set $digits
+  block $trimmed
+    loop $trim
+      local.get $digits
+      i32.const 1
+      i32.eq
+      br_if $trimmed
       local.get $part
       i64.const 10
       i64.rem_u
-      i32.wrap_i64
-      i32.const 48
-      i32.add
-      call $put
+      i64.eqz
+      i32.eqz
+      br_if $trimmed
       local.get $part
       i64.const 10
       i64.div_u
@@ -508,14 +597,32 @@ func $silver_to_song (param $value f64) (result i32) (local $negative i32) (loca
       local.get $digits
       i32.const 1
       i32.sub
-      local.tee $digits
-      br_if $fraction
+      local.set $digits
+      br $trim
     end
-    i32.const 46
-    call $put
-    local.get $whole
-    call $put_number
   end
+  loop $fraction
+    local.get $part
+    i64.const 10
+    i64.rem_u
+    i32.wrap_i64
+    i32.const 48
+    i32.add
+    call $put
+    local.get $part
+    i64.const 10
+    i64.div_u
+    local.set $part
+    local.get $digits
+    i32.const 1
+    i32.sub
+    local.tee $digits
+    br_if $fraction
+  end
+  i32.const 46
+  call $put
+  local.get $whole
+  call $put_number
   local.get $negative
   if $sign
     i32.const 45
@@ -869,6 +976,9 @@ func $song_to_silver (param $song i32) (param $line i32) (param $col i32) (resul
   local.get $value
   local.get $negative
   select
+  local.get $line
+  local.get $col
+  call $silver_check
 
 func $song_to_gold (param $song i32) (param $line i32) (param $col i32) (result i64) (local $i i32) (local $from i32) (local $negative i32) (local $value i64) (local $digit i32)
   local.get $song

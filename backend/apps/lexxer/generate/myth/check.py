@@ -32,6 +32,7 @@ class Symbol:
         self.type = type
         self.constant = constant
         self.is_global = is_global
+        self.is_counted = False  # by the CHRONO that declares it
         # For the linter
         self.hides = hides  # the Symbol of an outer block with this name
         self.reads = 0
@@ -58,6 +59,9 @@ class Checker:
         self.scopes = [{}]
         self.quest = None  # the QUEST being checked, None in OLYMPUS
         self.inside = []  # enclosing 'loop' and 'hydra' blocks
+        # Where a CHEST or an array gets another name, see check_pandoras
+        self.handed = []  # (what owns it, what gets it, node)
+        self.changed = {}  # what owns it -> the node that changes something in it
         # For the linter
         self.symbols = []
         self.used_chests = set()
@@ -96,10 +100,12 @@ class Checker:
         for chest in program.chests:
             for var in chest.fields:
                 self.check_init(var, self.var_type(var, report=False))
+                self.hand_over(var.init, var)
         for quest in program.quests:
             self.check_quest(quest)
         self.quest = None
         self.check_block(program.body)
+        self.check_pandoras()
 
         self.ERROR_LIST.sort(key=lambda e: (e.line, e.char_line))
         return self.ERROR_LIST
@@ -136,6 +142,51 @@ class Checker:
                 if reaches(inner, type, frozenset()):
                     self.error(var, f'{type.name} would contain itself forever. Start it '
                         f'empty instead: {var.type_name.name} {var.name} = NONE;')
+
+    # A PANDORA can't change, and not under another name either
+
+    def owner(self, node):
+        """The variable or PANDORA field that a CHEST or an array came from."""
+        while isinstance(node, (n.Field, n.Index)):
+            if isinstance(node, n.Field) and isinstance(node.base.type, ChestType):
+                field = node.base.type.fields.get(node.name)
+                if field and field.constant:
+                    return field.var
+            node = node.base
+        return node.symbol and node.symbol.node if isinstance(node, n.Name) else None
+
+    def hand_over(self, value, target):
+        """Remember that ``target`` is now another way to reach ``value``."""
+        if isinstance(value, n.ArrayLit):
+            for item in value.items:
+                self.hand_over(item, target)
+        elif isinstance(value, n.Expr) and isinstance(value.type, (ArrayType, ChestType)):
+            if isinstance(target, n.Name):
+                target = target.symbol and target.symbol.node
+            elif not isinstance(target, (n.Var, n.Param)):
+                target = None  # out of sight from here on
+            owner = self.owner(value)
+            if owner:
+                self.handed.append((owner, target, value))
+
+    def check_pandoras(self):
+        # A change through one name is a change for every name it came from.
+        found = True
+        while found:
+            found = False
+            for owner, target, value in self.handed:
+                if owner not in self.changed and (target is None or target in self.changed):
+                    self.changed[owner] = value
+                    found = True
+        for owner, target, value in self.handed:
+            if not getattr(owner, 'constant', False) or getattr(target, 'constant', False):
+                continue
+            if target is None:
+                self.error(value, f"{owner.name!r} is a PANDORA, so it can't be stored or "
+                    'given back where something else could change it')
+            elif target in self.changed:
+                self.error(value, f"{owner.name!r} is a PANDORA and can't be changed, but "
+                    f'{target.name!r} is changed on line {self.changed[target].line}')
 
     def param_type(self, param):
         return array_of(self.type_from(param.type_name), param.dims)
@@ -197,6 +248,7 @@ class Checker:
             self.error(var, f'PANDORA {var.name} needs a value, because it can never change')
         # Added last, so that GOLD a = a; doesn't see itself.
         var.symbol = self.add_symbol(var, type, var.constant)
+        self.hand_over(var.init, var)
 
     def check_init(self, var, type):
         for i, size in enumerate(var.dims):
@@ -257,6 +309,11 @@ class Checker:
             root = root.base
         if isinstance(root, n.Name) and root.symbol.constant:
             return self.error(node, f"{root.name!r} is a PANDORA and can't be changed")
+        if isinstance(node, n.Name) and node.symbol.is_counted:
+            return self.error(node, f"{node.name!r} is counted by its CHRONO, so it can't be "
+                'changed here. Use a PROPHECY to count in another way')
+        if node is not root:
+            self.changed.setdefault(self.owner(node.base), node)
         return type
 
     def check_Assign(self, node):
@@ -266,6 +323,7 @@ class Checker:
             node.target.symbol.writes += 1
         if not node.op:
             node.value = self.convert(node.value, type, describe(node.target))
+            self.hand_over(node.value, node.target)
             return
         value = self.expr(node.value)
         if UNKNOWN in (type, value):
@@ -329,6 +387,8 @@ class Checker:
             self.expr(bound)
         self.scopes.append({})
         type = self.check_loop_target(node.target)
+        if isinstance(node.target, n.Var):
+            node.target.symbol.is_counted = True
         if type not in (UNKNOWN, *NUMBERS):
             type = self.error(node.target, f'CHRONO counts with GOLD or SILVER, not {type}')
         node.past = self.convert(node.past, type, 'PAST', checked=True)
@@ -353,6 +413,7 @@ class Checker:
         type = self.check_loop_target(node.target)
         if UNKNOWN not in (type, item) and type != item and (item, type) != (GOLD, SILVER):
             self.error(node.target, f'HERMES gives {item} values here, which do not fit in {type}')
+        self.hand_over(node.source, node.target)
         self.check_loop_body(node.body)
         self.scopes.pop()
 
@@ -379,6 +440,7 @@ class Checker:
             self.error(node, f'{self.quest.name} must BESTOW a value of type {self.quest.reward}')
         else:
             node.value = self.convert(node.value, self.quest.reward, f'The REWARD of {self.quest.name}')
+            self.hand_over(node.value, None)
 
     # Expressions
 
@@ -426,6 +488,8 @@ class Checker:
 
     def expr_Num(self, node):
         if '.' in node.text:
+            if float(node.text) == float('inf'):
+                return self.error(node, 'This number is too big for SILVER')
             return SILVER
         if int(node.text) > MAX_GOLD:
             return self.error(node, f'{node.text} is too big for GOLD. The biggest is {MAX_GOLD}')
@@ -484,6 +548,8 @@ class Checker:
             node.args = [
                 self.convert(arg, wanted, f'{param.name!r} of {node.name}', checked=True)
                 for arg, wanted, param in zip(node.args, quest.params, quest.node.params)]
+            for arg, param in zip(node.args, quest.node.params):
+                self.hand_over(arg, param)
             return quest.reward
         if node.name not in BUILTINS:
             return self.error(node, f'There is no QUEST named {node.name!r}'

@@ -2,8 +2,8 @@
 Linter: points out programs that run, but probably don't do what was meant.
 """
 from . import nodes as n
-from .check import has_jump, never_ends
-from .datatypes import GOLD
+from .check import constant_number, has_jump, never_ends
+from .datatypes import FATE, GOLD
 from .errors import WARNING, MythError
 
 LOOPS = (n.Chrono, n.Hermes, n.Prophecy)
@@ -104,6 +104,23 @@ class Linter:
             is_last = i == len(node.heads) - 1 and node.slain is None
             if head.body and not is_last and not leaves(head.body):
                 self.warn(head, 'This HEAD has no CHOP at its end, so the next one runs too')
+        covers_all = node.subject.type is FATE and len(seen) == 2
+        if node.slain is None and not covers_all:
+            self.warn(node, 'Nothing happens when no HEAD fits. Add SLAIN to say what should')
+
+    def lint_Index(self, node):
+        index, base = constant_number(node.index), node.base
+        if index is None:
+            return
+        if index < 0:
+            self.warn(node.index, 'There are no items below 0, so this always fails')
+        # An array only keeps its size as long as the name keeps its array
+        elif isinstance(base, n.Name) and not base.symbol.writes:
+            dims = getattr(base.symbol.node, 'dims', None)
+            size = constant_number(dims[0]) if isinstance(dims, list) and dims else None
+            if size is not None and index >= size:
+                self.warn(node.index, f'{base.name!r} has {size:.0f} items, counted from 0, '
+                    f'so there is no item {index:.0f}')
 
     def lint_Binary(self, node):
         if node.op in '/%' and isinstance(node.right, n.Num) and float(node.right.text) == 0:

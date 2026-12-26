@@ -59,13 +59,27 @@ class LintTests(unittest.TestCase):
 
     def test_hydra(self):
         self.assertBodyWarnings([
-            ('HYDRA (1) |<|\nHEAD (1): ECHO(1);\nHEAD (2): ECHO(2); |>|', (3, 1, 'has no CHOP')),
-            ('HYDRA (1) |<|\nHEAD (1): ECHO(1); CHOP;\nHEAD (1): ECHO(2); |>|', (4, 1, 'line 3 has the same value')),
+            ('HYDRA (1) |<| HEAD (1): ECHO(1); |>|', (2, 1, 'when no HEAD fits')),
+            ('HYDRA (1 < 2) |<| HEAD (CURSED): CHOP; HEAD (BLESSED): ECHO(1); |>|',),
+            ('HYDRA (1) |<|\nHEAD (1): ECHO(1);\nHEAD (2): ECHO(2); SLAIN: |>|', (3, 1, 'has no CHOP'),
+                (4, 1, 'has no CHOP')),
+            ('HYDRA (1) |<|\nHEAD (1): ECHO(1); CHOP;\nHEAD (1): ECHO(2); CHOP; SLAIN: |>|',
+                (4, 1, 'line 3 has the same value')),
             ('HYDRA (1) |<|\nHEAD (1):\nHEAD (2): ECHO(2); CHOP;\nSLAIN: ECHO(3); |>|',),
             ('HYDRA (1) |<|\nHEAD (1): TRIAL (1 > 2) |<| CHOP; |>| VERDICT |<| ECHO(1); CHOP; |>|\nSLAIN: ECHO(3); |>|',),
         ])
         self.assertWarnings('QUEST f() |<| HYDRA (1) |<| HEAD (1): BESTOW; CHOP; SLAIN: BESTOW; |>| |>|\n'
             + olympus('f();'))
+
+    def test_items_that_are_not_there(self):
+        self.assertBodyWarnings([
+            ('GOLD a[3]; ECHO(a[2]);',),
+            ('GOLD a[3]; ECHO(a[3]);', (2, 19, "'a' has 3 items, counted from 0, so there is no item 3")),
+            ('GOLD a[] = {1, 2}; a[2] = 1;', (2, 22, 'there is no item 2')),
+            ('GOLD a[2][5]; ECHO(a[1][4]);',),
+            ('SONG s = "abc"; ECHO(s[-1]);', (2, 24, 'no items below 0')),
+            ('GOLD a[1]; GOLD b[5]; a = b; ECHO(a[4]);',),
+        ])
 
     def test_values(self):
         self.assertBodyWarnings([
