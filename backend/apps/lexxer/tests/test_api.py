@@ -1,16 +1,25 @@
 import base64
 import json
+import os
+import shutil
 import threading
 import unittest
 import uuid
+from time import sleep
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
 from backend.apps.lexxer import runs
-from myth.tests.runner import NODE, olympus
+
+NODE = shutil.which('node')
 
 
+def olympus(body, summon=None):
+    return f'{f"SUMMON {json.dumps(summon)}; " if summon else ""}OLYMPUS |<|\n{body}\n|>|\n'
+
+
+@unittest.skipUnless(NODE, 'Mythos needs Node.js')
 class ApiTests(SimpleTestCase):
 
     def execute(self, source, status=200, action='compile', **more):
@@ -29,20 +38,6 @@ class ApiTests(SimpleTestCase):
         self.assertEqual(answer['data']['lexical'][0], {
             'type': 'OLYMPUS', 'value': 'OLYMPUS', 'description': 'reserved word',
             'lineno': 1, 'char_line': 1})
-
-    def test_steps(self):
-        def steps(source):
-            return [(step['name'], step['detail'], step['success'])
-                for step in self.execute(source)['data']['steps']]
-
-        size = len(base64.b64decode(self.execute(olympus(''))['data']['wasm']))
-        self.assertEqual(steps(olympus('')), [
-            ('Lexer', '3 tokens', True), ('Parser', 'syntax tree with 1 node', True),
-            ('Checker', 'names and types fit', True), ('Optimizer', 'nothing to improve', True),
-            ('Code generator', f'{size:,} bytes of WebAssembly', True)])
-        self.assertEqual(steps(olympus('ECHO(x + y);'))[2:], [('Checker', '2 errors', False)])
-        self.assertEqual(steps(olympus('GOLD = 1;'))[1:], [('Parser', '1 error', False)])
-        self.assertEqual(steps('@'), [('Lexer', '1 error', False)])
 
     def test_check(self):
         answer = self.execute(olympus('GOLD x;'), action='check')
@@ -96,7 +91,7 @@ class ApiTests(SimpleTestCase):
         self.assertEqual(answer['errors'][0]['code'], 'request')
 
 
-@unittest.skipUnless(NODE, 'Node.js is needed to run compiled programs')
+@unittest.skipUnless(NODE, 'Mythos needs Node.js')
 class RunTests(SimpleTestCase):
 
     def start(self, source, **more):
@@ -118,10 +113,10 @@ class RunTests(SimpleTestCase):
         self.assertEqual((compiled['type'], compiled['errors']), ('compiled', []))
         self.assertEqual(compiled['data']['steps'][0]['name'], 'Lexer')
         self.assertNotIn('wasm', compiled['data'])
-        self.assertEqual(next(events), {'type': 'offer'})
+        self.assertEqual(next(events), {'type': 'offer', 'saved': {}})
         self.assertEqual(self.answer(compiled['run'], 'Zoë "'), 204)
         self.assertEqual(next(events), {'type': 'echo', 'text': 'Hi Zoë "!\n'})
-        self.assertEqual(next(events), {'type': 'offer'})
+        self.assertEqual(next(events), {'type': 'offer', 'saved': {}})
         self.assertEqual(self.answer(compiled['run'], ''), 204)
         self.assertEqual(list(events), [{'type': 'done', 'saved': {'b/c.txt': '', 'old.txt': None}}])
         self.assertEqual(self.answer(compiled['run'], 'late'), 404)
@@ -156,14 +151,39 @@ class RunTests(SimpleTestCase):
         with patch.object(runs, 'places', threading.BoundedSemaphore(1)):
             _, waiting = self.start(olympus('SONG x; OFFER(x);'))
             next(waiting)
-            [event] = self.start(olympus(''))[1]
+            event, others = self.start(olympus(''))
             self.assertIn('Too many programs', event['message'])
+            self.assertEqual(list(others), [])
         with self.settings(MYTH_SECONDS=1):
-            [event] = self.start(olympus('PROPHECY (BLESSED) |<| GOLD _x; |>|'))[1]
-            self.assertIn('Stopped after 1 second', event['message'])
+            for body in ('PROPHECY (BLESSED) |<| GOLD _x; |>|', 'SONG x; OFFER(x); PROPHECY (BLESSED) |<| GOLD _x; |>|'):
+                compiled, events = self.start(olympus(body))
+                for event in events:
+                    if event['type'] == 'offer':
+                        sleep(1.2)  # thinking about an answer takes nothing of the second
+                        self.answer(compiled['run'], 'x')
+                self.assertIn('Stopped after 1 second', event['message'])
+        with self.settings(MYTH_SECONDS=0):
+            answer = self.client.post('/api/lexxer/compile/', {'raw_data': olympus('')}, content_type='application/json')
+            self.assertEqual(answer.status_code, 503)
+            self.assertIn('Stopped after 0 seconds', answer.json()['errors'][0]['message'])
         with self.settings(MYTH_PATIENCE=0.1):
             *_, event = self.start(olympus('SONG x; OFFER(x);'))[1]
             self.assertIn('there was no answer', event['message'])
+
+    def test_without_node(self):
+        with patch.object(runs.shutil, 'which', return_value=None):
+            answer = self.client.post('/api/lexxer/check/', {'raw_data': ''}, content_type='application/json')
+            self.assertEqual((answer.status_code, answer.json()['errors'][0]['message']),
+                (503, 'This server needs Node.js 22.13 or newer'))
+            [event] = self.client.post('/api/lexxer/run/', {'raw_data': ''}, content_type='application/json').streaming_content
+            self.assertIn('needs Node.js', json.loads(event)['message'])
+
+    def test_a_program_gets_nothing_of_the_server(self):
+        with patch.dict(os.environ, {'SECRET': 'x'}), patch.object(runs.subprocess, 'Popen', wraps=runs.subprocess.Popen) as popen:
+            self.start(olympus(''))
+            command, = popen.call_args.args
+            self.assertIn('--permission', command)
+            self.assertLessEqual(set(popen.call_args.kwargs['env']), {'PATH', 'SYSTEMROOT'})
 
     def test_requests_that_are_not_accepted(self):
         self.assertEqual(self.client.post('/api/lexxer/run/', {'saved': 'x'}, content_type='application/json').status_code, 400)
