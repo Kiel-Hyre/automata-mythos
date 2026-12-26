@@ -15,6 +15,11 @@ QUEST title(SONG text) |<|
   ECHO("\n" + line + "\n" + text + "\n" + line);
 |>|
 
+?? T can be any type, so this works for every array.
+QUEST last<T>(T list[]) REWARD T |<|
+  BESTOW list[MEASURE(list) - 1];
+|>|
+
 ?? Asks until the answer is a number that is allowed.
 QUEST ask(SONG question, GOLD low, GOLD high) REWARD GOLD |<|
   GOLD answer;
@@ -84,7 +89,7 @@ QUEST score(Sailor crew, Sailor before, SONG captain) |<|
   SORT(hps);
 
   SILVER average = SILVER(TOTAL(hps)) / MEASURE(hps);
-  ECHO("Lowest hp: " + hps[0] + ", average: " + average
+  ECHO("Lowest hp: " + hps[0] + ", highest: " + last(hps) + ", average: " + average
     + ", rounded: " + ROUND(average));
   TRIAL (FIND(hps, MAX_HP) == -1) |<|
     ECHO("Nobody came home without a scratch");
@@ -136,6 +141,8 @@ OLYMPUS |<|
   HERMES (SONG name IN names) |<|
     crew = recruit(crew, name);
   |>|
+
+  ECHO("Last on board: " + last(names));
 
   SONG letters;
   ECHO("Weapons for a crew of " + count(crew) + ": B = bow, S = spear, like BSB");

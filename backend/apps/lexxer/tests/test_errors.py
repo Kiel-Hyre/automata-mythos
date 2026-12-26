@@ -56,6 +56,7 @@ class SyntaxErrorTests(ErrorTestCase):
         for source, *error in [
             ('QUEST<GOLD> f(GOLD a) REWARD GOLD |<| BESTOW a; |>|', 1, 13, 'like QUEST f() REWARD GOLD'),
             ('QUEST f(QUEST g(GOLD a) REWARD GOLD) |<| |>|', 1, 25, 'like QUEST<GOLD> how(GOLD n)'),
+            ('QUEST f<GOLD>(GOLD a) |<| |>|', 1, 9, 'goes a new name that can be any type, like T'),
             ('QUEST f(QUEST<GOLD> g) |<| |>|', 1, 22, "Say what 'g' takes between ( ), like g(GOLD n)"),
         ]:
             with self.subTest(source):
@@ -279,6 +280,36 @@ class SemanticErrorTests(ErrorTestCase):
             with self.subTest(body):
                 self.assertErrors(olympus(f'PROPHECY (1 > 2) |<| HYDRA (1) |<| {body} |>| |>|'))
         self.assertErrors('QUEST f() |<| HYDRA (1) |<| HEAD (1): BESTOW; |>| |>|\n' + olympus('f();'))
+
+    def test_generics(self):
+        self.assertErrors('QUEST half<T>(T x) REWARD T |<|\nBESTOW x / 2; |>|\n' + olympus('ECHO(half(4));\nhalf("a");'),
+            (2, 10, "/ doesn't work between SONG and GOLD (T is SONG here, because of line 5)"))
+        # Wrong for every type, so once and without a type
+        self.assertErrors('QUEST f<T>(T x) |<| ECHO(y); GOLD z = ""; |>|' + olympus('f(1); f("");'),
+            (1, 26, "'y' is not declared"), (1, 39, 'z needs GOLD but got SONG'))
+        self.assertErrors('QUEST a<T>() REWARD T |<| |>|\nQUEST b<T, T>(T x) |<| |>|\nCHEST C |<| |>| QUEST c<C>(C x) |<| |>|'
+            + olympus(''), (1, 7, 'a promises a REWARD, but'), (1, 9, 'a parameter needs it too, like a<T>(T x)'),
+            (2, 12, "'T' already means something else"), (3, 25, "'C' already means something else"))
+        self.assertErrors('QUEST a<T, U>(T x) |<| |>|' + olympus('a(1);'), (1, 12, 'What U is comes from the values'))
+        quests = 'QUEST list<T>(T a[]) |<| |>| QUEST x() |<| |>| QUEST any<T>(T a) |<| |>| ' \
+            'QUEST how<T>(QUEST<T> f(T x)) |<| |>|\n'
+        for body, *expected in [
+            ('list(1);', (3, 6, "'a' of list needs T[] but got GOLD")),
+            ('any(NONE);', (3, 5, 'NONE can be any CHEST, so it does not say what T is')),
+            ('any(x());', (3, 5, 'x has no REWARD')),
+            ('any(1, 2);', (3, 1, 'any takes 1 value but got 2')),
+            ('how(x);', (3, 5, "'f' of how needs a QUEST but got QUEST()")),
+            ('QUEST f = any;', (3, 11, 'any works with any type, so it can only be called')),
+            ('T a;', (3, 1, "There is no CHEST named 'T'")),
+        ]:
+            with self.subTest(body):
+                self.assertErrors(quests + olympus(body), *expected)
+        self.assertErrors('QUEST f<T>(T x) |<| T b[] = {x, x}; f(b); |>|' + olympus('f(1);'),
+            (1, 37, 'would need a copy for more than 50 types'))
+        self.assertErrors('QUEST f<T>(T x) |<| T b; b = x; |>|' + olympus('f(1); GOLD a[2]; f(a);'),
+            (1, 23, 'b needs its values right away (T is GOLD[] here'))
+        self.assertErrors('PANDORA GOLD P[] = {1}; QUEST f<T>(T x[], T y) |<| x[0] = y; |>|' + olympus('f(P, 2);'),
+            (2, 3, "'P' is a PANDORA"))
 
     def test_held_quests(self):
         quests = 'QUEST x() |<| |>| QUEST one(GOLD a) REWARD GOLD |<| BESTOW a; |>| ' \

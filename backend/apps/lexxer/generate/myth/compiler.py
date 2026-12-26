@@ -197,7 +197,7 @@ def check(source, name, files, runs):
         result.errors = checker.check()
         if not result.errors:
             result.warnings = in_file(name, Linter(checker).lint())
-            step.detail = 'names and types fit' + (
+            step.detail = 'names and types fit' + checker.made() + (
                 f', {count(len(result.warnings), "warning")}' if result.warnings else '')
     return tree, result
 

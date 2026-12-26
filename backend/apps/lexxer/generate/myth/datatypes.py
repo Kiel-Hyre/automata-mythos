@@ -100,7 +100,12 @@ def innermost(type):
     return type
 
 
+def depth(type):
+    """How many [] a type has."""
+    return 1 + depth(type.item) if isinstance(type, ArrayType) else 0
+
+
 def array_of(item, depth):
-    for _ in range(depth):
+    for _ in range(depth if item is not UNKNOWN else 0):
         item = ArrayType(item)
     return item

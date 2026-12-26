@@ -67,6 +67,57 @@ class HeldQuestTests(RunTestCase):
             ''' + olympus('ECHO(fold(star, 3));'), '3*2*1*0*1*2*3')
 
 
+class GenericTests(RunTestCase):
+    """QUEST show<T>(T x) is made again for every type that T gets."""
+
+    def test_any_type(self):
+        self.assertPrints(PLUS + '''
+            CHEST Hero |<| GOLD hp = 3; |>|
+            QUEST same<T>(T x) REWARD T |<| BESTOW x; |>|
+            QUEST show<T>(T x) |<| T copy = same(x); ECHO(ORACLE(copy)); |>|
+            ''' + olympus('''
+                Hero h; GOLD a[2];
+                show(5); show("hi"); show(2.5); show(BLESSED); show(h); show(a); show(plus); show(same(4));
+                ECHO(same(h).hp + same(6)); same(a)[1] = 7; ECHO(a[1]);'''),
+            'GOLD', 'SONG', 'SILVER', 'FATE', 'Hero', 'GOLD[]', 'QUEST<GOLD>(GOLD, GOLD)', 'GOLD', '9', '7')
+
+    def test_arrays_and_quests(self):
+        self.assertPrints('''
+            SUMMON "basics";
+            QUEST last<T>(T list[]) REWARD T |<| BESTOW list[MEASURE(list) - 1]; |>|
+            QUEST swap<T>(T list[], GOLD a, GOLD b) |<| T keep = list[a]; list[a] = list[b]; list[b] = keep; |>|
+            QUEST change<T, U>(T list[], U out[], QUEST<U> how(T x)) |<|
+              CHRONO (GOLD i PAST 0 FUTURE MEASURE(list) - 1) |<| out[i] = how(list[i]); |>| |>|
+            QUEST pair<T>(T a, T b) REWARD T[] |<| T both[] = {a, b}; BESTOW both; |>|
+            QUEST biggest<T>(T a, T b) REWARD T |<| TRIAL (a > b) |<| BESTOW a; |>| BESTOW b; |>|
+            QUEST text(GOLD n) REWARD SONG |<| BESTOW n + "!"; |>|
+            ''' + olympus('''
+                GOLD g[] = {4, 5, 9}; SONG s[3]; change(g, s, text); swap(s, 0, 2);
+                ECHO(last(g)); ECHO(last(s) + s[0]); ECHO(pair("a", "b")[1] + pair(1, 2)[0]);
+                ECHO(biggest(2, 3) + biggest("b", "a") + biggest(2.5, 1));
+                ECHO(last(pair(pair(1, 2), pair(3, 4)))[0]);'''), '9', '4!9!', 'b1', '3b2.5', '3')
+
+    def test_a_different_part_for_each_type(self):
+        """ORACLE decides before the program runs, so the rest doesn't have to fit."""
+        hero = 'CHEST Hero |<| SONG name = "Ajax"; |>| '
+        calls = olympus('Hero h; ECHO(tell(4)); ECHO(tell(4.5)); ECHO(tell(h)); ECHO(tell("a"));')
+        for body in (
+            '''TRIAL (ORACLE(x) == "GOLD" OR ORACLE(x) == "SILVER") |<| BESTOW SONG(x / 2); |>|
+               RETRIAL (NOT (ORACLE(x) != "Hero")) |<| BESTOW x.name; |>| VERDICT |<| BESTOW "?"; |>|''',
+            '''HYDRA (ORACLE(x)) |<| HEAD ("GOLD"): HEAD ("SILVER"): BESTOW SONG(x / 2);
+               HEAD ("Hero"): BESTOW x.name; SLAIN: BESTOW "?"; |>|''',
+        ):
+            with self.subTest(body):
+                self.assertPrints(hero + 'QUEST tell<T>(T x) REWARD SONG |<|' + body + '|>|' + calls,
+                    '2', '2.25', 'Ajax', '?')
+
+    def test_quests_that_call_each_other(self):
+        self.assertPrints('''
+            QUEST count<T>(T x, GOLD n) REWARD SONG |<| TRIAL (n == 0) |<| BESTOW ""; |>| BESTOW next(x, n) + ORACLE(x)[0]; |>|
+            QUEST next<U>(U x, GOLD n) REWARD SONG |<| BESTOW count(x, n - 1) + n; |>|
+            ''' + olympus('ECHO(count(1, 3)); ECHO(count("", 2));'), '1G2G3G', '1S2S')
+
+
 class OracleTests(RunTestCase):
 
     def test_the_type_of_a_value(self):

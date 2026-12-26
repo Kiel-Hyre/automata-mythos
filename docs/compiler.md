@@ -74,6 +74,12 @@ the tree and
   that a quest with a `REWARD` always gives one
 - follows every `PANDORA`, so that it can't be changed under another name
 
+A quest like `QUEST last<T>(T list[])` is checked once without knowing `T`, which
+finds the mistakes that are wrong for every type. Each call then says what `T`
+is. The checker copies the quest for that type, unless there already is such a
+copy, and checks the copy like any other quest. In the **WebAssembly** tab they
+are called `$quest_last<GOLD>` and `$quest_last<SONG>`.
+
 After that the **linter** in `lint.py` looks for programs that are right but
 strange, like a variable that nothing uses. Those are warnings, and don't stop
 the program.

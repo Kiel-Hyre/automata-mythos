@@ -108,8 +108,17 @@ class MythSyntax:
             p[0] = p[0] + p[2].vars
 
     def p_quest(self, p):
-        '''quest : QUEST ID OPPAR parameters CLPAR reward block'''
-        p[0] = n.Quest(*self.at(p, 2), p[2], p[4], *p[6], p[7])
+        '''quest : QUEST ID OPPAR parameters CLPAR reward block
+                 | QUEST ID LT_OP generics GT_OP OPPAR parameters CLPAR reward block'''
+        generics = p[4] if len(p) == 11 else []
+        *_, parameters, _, reward, block = p[1:]
+        p[0] = n.Quest(*self.at(p, 2), p[2], parameters, *reward, block, generics)
+
+    def p_generics(self, p):
+        '''generics : generics COMMA ID
+                    | ID'''
+        name = len(p) - 1
+        p[0] = (p[1] if name == 3 else []) + [n.TypeName(*self.at(p, name), p[name])]
 
     def p_parameters(self, p):
         '''parameters : parameterList
@@ -452,7 +461,7 @@ class MythSyntax:
         line = last.lineno if last else 1
         char_line = last.char_line + len(last.value) if last else 1
 
-        if token and token.type == 'OPPAR':
+        if token and token.type in ('OPPAR', 'LT_OP'):
             before = self.parser.symstack[-2:]
             if [symbol.type for symbol in before] == ['QUEST', 'ID']:
                 raise MythError(TIPS['QUEST'], SYNTAX, before[0].lineno, before[0].char_line)
@@ -469,6 +478,9 @@ class MythSyntax:
             name = self.parser.symstack[-1].value
             raise MythError(f'Say what {name!r} takes between ( ), like {name}(GOLD n)',
                 SYNTAX, token.lineno, token.char_line)
+        if token and wanted == {'ID'} and [s.type for s in self.parser.symstack[-3:]] == ['QUEST', 'ID', 'LT_OP']:
+            raise MythError('Between these < > goes a new name that can be any type, like T. What a '
+                'QUEST gives back comes at the end, like REWARD GOLD', SYNTAX, token.lineno, token.char_line)
         if token and token.type == 'REWARD' and wanted == {'COMMA', 'CLPAR'}:
             raise MythError('For a QUEST in a parameter, write what it gives back between < >, '
                 'like QUEST<GOLD> how(GOLD n)', SYNTAX, token.lineno, token.char_line)

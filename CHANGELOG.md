@@ -8,6 +8,7 @@
   A `CHEST` can too, so `math.add(2, 3)` works. A `QUEST` can get another one as
   a parameter, `QUEST<GOLD> how(GOLD n)`, or give one back as its `REWARD`.
 - `SUMMON "arena" AS a;` gives a file a short name, for `a.hit()`.
+- `QUEST last<T>(T list[]) REWARD T` works for any type `T`.
 - `ORACLE(x)` gives the type of a value, like `typeof` in JavaScript.
 - A **Compile** button, which compiles without running.
 - The terminal shows the calls that compile and run a program.

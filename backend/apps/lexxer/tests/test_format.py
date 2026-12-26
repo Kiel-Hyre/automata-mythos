@@ -128,6 +128,10 @@ OLYMPUS |<|
 |>|
 ''')
 
+    def test_generics(self):
+        self.assertEqual(self.tidy('QUEST  f < T,U >( T a,U b[] )|<|TRIAL(a<b AND b>(a))|<||>||>|OLYMPUS|<||>|'),
+            'QUEST f<T, U>(T a, U b[]) |<|\n  TRIAL (a < b AND b > (a)) |<| |>|\n|>|\n\nOLYMPUS |<| |>|\n')
+
     def test_examples_are_tidy(self):
         for path in EXAMPLES.glob('*.myth'):
             with self.subTest(path.stem):

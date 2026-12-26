@@ -31,7 +31,8 @@ class Formatter:
         self.brackets = 0
         self.last = None  # the token before this one, comments don't count
         self.last_sign = False  # was that a - that belongs to a number?
-        self.gives = 0  # how many < of QUEST<GOLD> are open
+        self.before_last = None
+        self.gives = 0  # how many < of QUEST<GOLD> or QUEST show<T> are open
         self.last_gives = False  # was that a < or > of those?
         self.after_comment = False
         self.last_line = 1  # where the previous item was in the source
@@ -97,7 +98,8 @@ class Formatter:
     def token(self, token):
         kind, last = token.type, self.last
         sign = is_sign(token, last)
-        opens = kind == 'LT_OP' and last.type == 'QUEST'
+        opens = kind == 'LT_OP' and (last.type == 'QUEST' or (
+            last.type == 'ID' and self.before_last and self.before_last.type == 'QUEST'))
         closes = kind == 'GT_OP' and self.gives > 0
         if kind == 'CLCOLUMN':
             self.close_block(token)
@@ -127,6 +129,7 @@ class Formatter:
             self.first = token
         self.brackets += (kind in OPENERS) - (kind in CLOSERS)
         self.gives += opens - closes
+        self.before_last = last
         self.last, self.last_sign, self.last_gives = token, sign, opens or closes
 
         if kind == 'OPCOLUMN':

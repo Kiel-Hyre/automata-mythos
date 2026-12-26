@@ -92,9 +92,11 @@ const STRING_OR_COMMENT = /"(?:[^"\\\n]|\\.)*"?|\?\?.*/g;
 const CHEST = /\bCHEST\s+(\w+)\s*\|<\|([^|]*)(?:\|>\|)?/g;
 const SUMMON = /\bSUMMON\s+"([^"\n]*)"(?:\s+AS\s+(\w+))?/g;
 // A parameter that is a QUEST has its own ( ) in there
-const QUEST = /((?:^[ \t]*\?\?.*\n)*)[ \t]*\bQUEST\s+(\w+)\s*\(((?:[^()]|\([^()]*\))*)\)/gm;
+const QUEST = /((?:^[ \t]*\?\?.*\n)*)[ \t]*\bQUEST\s+(\w+)\s*(?:<[^<>|;]*>\s*)?\(((?:[^()]|\([^()]*\))*)\)/gm;
 const PARAMETER = /(?:[^(),]|\([^()]*\))+/g;
 // QUEST yow = x; but not QUEST yow = x(1);
+// The names between the < > of QUEST show<T>(T x), which can be any type
+const GENERICS = /\bQUEST\s+\w+\s*<([\w\s,]*)>\s*\(/g;
 const KEPT = /\bQUEST\s+(\w+)\s*=\s*(\w+(?:\.\w+)?)\s*(?=[;,])/g;
 
 const all = (pattern, text) => [...text.matchAll(pattern)];
@@ -204,7 +206,10 @@ function declarationsIn(source, outsideOnly, knownTypes = []) {
   if (outsideOnly) code = code.split(/\bOLYMPUS\b/)[0];
   const chests = all(CHEST, code);
   const own = chests.map(([, name]) => name);
-  const types = [...TYPES, "QUEST", ...own, ...knownTypes];
+  const generics = all(GENERICS, code).flatMap(([, inside]) =>
+    inside.split(",").map(name => name.trim())
+  );
+  const types = [...TYPES, "QUEST", ...own, ...knownTypes, ...generics];
   const names = empty();
   const fields = empty();
 
@@ -245,12 +250,13 @@ function declarationsIn(source, outsideOnly, knownTypes = []) {
       "$1"
     );
     for (const [, name] of all(inside, flat)) names[name] = "variable";
+    for (const name of generics) names[name] = "type";
   }
   const outside = outsideOnly ? flatten(rest) : rest;
   for (const [, name] of all(/\bQUEST\s+(\w+)/g, outside)) {
     names[name] = "QUEST";
   }
-  return { names, fields, types: own };
+  return { names, fields, types: outsideOnly ? own : [...own, ...generics] };
 }
 
 /** Add the QUESTs that a variable or a field holds: QUEST<GOLD> yow = x; */

@@ -12,6 +12,7 @@ Everything Mythos can do, with short examples. If you are new, start with the
 - [Repeating: CHRONO, HERMES and PROPHECY](#repeating-chrono-hermes-and-prophecy)
 - [QUEST: functions](#quest-functions)
 - [A QUEST in a variable](#a-quest-in-a-variable)
+- [A QUEST for any type](#a-quest-for-any-type)
 - [Arrays](#arrays)
 - [CHEST: your own types](#chest-your-own-types)
 - [GEMINI: a full copy](#gemini-a-full-copy)
@@ -301,6 +302,65 @@ A `REWARD` is written the same way, without a name:
 
 Not possible: an array of quests, and a quest of [the basics](#the-basics) that
 is built in, like `MEASURE`. Call that one in a quest of your own.
+
+## A QUEST for any type
+
+Sometimes a quest does the same for every type. Put a name of your own between
+`< >`, like `T`, and use it as a type. Other languages call this a generic.
+
+```mythos
+SUMMON "basics";
+
+QUEST last<T>(T list[]) REWARD T |<|
+  BESTOW list[MEASURE(list) - 1];
+|>|
+
+OLYMPUS |<|
+  GOLD numbers[] = {1, 2, 3};
+  SONG names[] = {"Ajax", "Nestor"};
+  ECHO(last(numbers) + 1);         ?? 4
+  ECHO(last(names));               ?? Nestor
+|>|
+```
+
+You never write what `T` is, because the values you give already say it. The
+compiler makes a copy of the quest for each type you use, and checks each copy.
+So it is as strict as writing them all yourself:
+
+- `T` is one type at a time. With `QUEST same<T>(T a, T b)`, `same(1, "a")` is an
+  error.
+- Something that doesn't work for a type is an error too, such as dividing a
+  `SONG`. The message tells which type it was, and which line asked for it.
+- Every name between the `< >` has to be the type of a parameter.
+- You can have more of them: `QUEST swap<T, U>(T a, U b)`.
+- A variable can't hold a quest like this, because it isn't one quest.
+
+With [`ORACLE`](#oracle-which-type-is-it) you can do something else for some
+types. The other parts are left out of that copy, so they don't have to fit:
+
+```mythos
+CHEST Hero |<|
+  SONG name = "Ajax";
+|>|
+
+QUEST describe<T>(T x) REWARD SONG |<|
+  HYDRA (ORACLE(x)) |<|
+    HEAD ("GOLD"):
+      BESTOW "a number, and the next one is " + (x + 1);
+    HEAD ("Hero"):
+      BESTOW "a hero named " + x.name;
+    SLAIN:
+      BESTOW "a " + ORACLE(x);
+  |>|
+|>|
+
+OLYMPUS |<|
+  Hero ajax;
+  ECHO(describe(4));               ?? a number, and the next one is 5
+  ECHO(describe(ajax));            ?? a hero named Ajax
+  ECHO(describe(2.5));             ?? a SILVER
+|>|
+```
 
 ## Arrays
 
@@ -646,10 +706,8 @@ ECHO(state);      ?? wounded
 ```
 
 **Two functions with one name** (overloading) isn't possible. Every quest in a
-file has its own name, so `addGold` and `addSong`.
-
-**Generics**, a type that stands for any type, don't exist either. Write the type
-that you mean.
+file has its own name, so `addGold` and `addSong`. When both do the same,
+[one quest for any type](#a-quest-for-any-type) is shorter.
 
 **`enum`** is a few `PANDORA`s, or a `SONG`, which a `HYDRA` can compare too:
 

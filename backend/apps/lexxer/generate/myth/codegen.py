@@ -4,12 +4,14 @@ Code generator: turns a checked syntax tree into a WebAssembly module.
 WebAssembly is a stack machine: an instruction takes its inputs off the stack
 and leaves its answer there. So ``a + b`` becomes: push a, push b, add.
 """
+import re
 from contextlib import contextmanager
 
 from . import nodes as n
 from .check import constant_number
 from .datatypes import (
-    FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, ArrayType, ChestType, QuestType
+    FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, ArrayType, ChestType, QuestType,
+    depth, innermost
 )
 from .runtime import COLLECT_EVERY, DATA_START, FAILURES, ROOTS_SIZE, SCRATCH_END, load_runtime
 from .wasm import Function, Module
@@ -47,7 +49,9 @@ class CodeGenerator:
             module.globals.append((name, wasm, 0.0 if wasm == 'f64' else 0))
 
         for quest in self.program.quests:
-            self.names[quest.info] = self.unique(f'$quest_{quest.name}')
+            types = '_'.join(map(str, quest.info.bound.values()))
+            name = quest.name + (f'<{types}>' if types else '')
+            self.names[quest.info] = self.unique('$quest_' + re.sub(r'[^\w<>.]+', '_', name))
         quests = [self.quest(quest) for quest in self.program.quests]
         with self.building(Function('$main')) as main:
             for var in self.program.globals:
@@ -264,12 +268,10 @@ class CodeGenerator:
     def array_maker(self, type):
         """A function that takes every size and returns a filled array."""
         if type not in self.makers:
-            depth, base = 0, type
-            while isinstance(base, ArrayType):
-                depth, base = depth + 1, base.item
-            sizes = [(f'$size_{i}', 'i64') for i in range(depth)]
-            item = base.chest.name if isinstance(base, ChestType) else base
-            function = self.makers[type] = Function(self.unique(f'$array_{item}_{depth}'),
+            deep, base = depth(type), innermost(type)
+            sizes = [(f'$size_{i}', 'i64') for i in range(deep)]
+            item = base.chest.name if isinstance(base, ChestType) else str(base).split('<')[0].split('(')[0]
+            function = self.makers[type] = Function(self.unique(f'$array_{item}_{deep}'),
                 sizes + [('$line', 'i32'), ('$col', 'i32')], 'i32')
             with self.building(function):
                 array = self.local('array', 'i32')
@@ -283,9 +285,9 @@ class CodeGenerator:
                     self.emit('local.get', array)
                     self.emit('call', '$has_addresses')
                 self.root(array)
-                if depth > 1 or isinstance(base, ChestType):
+                if deep > 1 or isinstance(base, ChestType):
                     with self.each_item(array, type.item):
-                        if depth > 1:
+                        if deep > 1:
                             for name, _ in function.params[1:]:
                                 self.emit('local.get', name)
                             self.emit('call', self.array_maker(type.item))
@@ -333,6 +335,8 @@ class CodeGenerator:
             return
         for size in var.dims:
             self.expr(size)
+        for _ in range(depth(type) - len(var.dims)):
+            self.emit('i64.const', 0)  # T list[] = {a, b}; where T is an array itself
         self.position(var)
         self.emit('call', self.array_maker(type))
         if var.init:

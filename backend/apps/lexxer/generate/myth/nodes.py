@@ -148,6 +148,7 @@ class Quest(Node):
     reward: Optional[TypeName]
     reward_dims: int
     body: List[Node]
+    generics: List[TypeName] = field(default_factory=list)  # the T of show<T>
     info: Any = field(default=None, init=False)  # checker
 
 
@@ -251,6 +252,18 @@ class Program(Node):
     quests: List[Quest]
     globals: List[Var]
     body: Optional[List[Node]]  # None in a file without OLYMPUS
+
+
+def copy_of(item):
+    """The same tree again, without anything that the checker filled in."""
+    if isinstance(item, (list, tuple)):
+        return type(item)(copy_of(part) for part in item)
+    if not isinstance(item, Node):
+        return item
+    copy = type(item)(**{f.name: copy_of(getattr(item, f.name)) for f in fields(item) if f.init})
+    if hasattr(item, 'file'):
+        copy.file = item.file
+    return copy
 
 
 def walk(node):

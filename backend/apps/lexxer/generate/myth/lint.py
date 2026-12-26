@@ -21,7 +21,7 @@ class Linter:
     def lint(self):
         """Return the warnings for a program that the checker found no errors in."""
         name, program = self.checker.name, self.checker.program
-        self.parts = [part for part in program.chests + program.quests + program.globals
+        self.parts = [part for part in program.chests + self.checker.written + program.globals
             if part.file == name]
         self.lint_names()
         self.lint_summons()
@@ -58,7 +58,7 @@ class Linter:
                 if file in checker.places[part.name]:
                     self.warn(part, f'{part.name!r} hides the one in {file}.myth. '
                         'Give one of them another name')
-        for quest in checker.program.quests:
+        for quest in checker.written:
             if quest.file == checker.name and not shared and not quest.info.is_called:
                 self.warn(quest, f'{quest.name!r} is never called')
         for chest in checker.program.chests:

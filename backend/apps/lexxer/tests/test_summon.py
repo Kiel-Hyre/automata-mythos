@@ -149,6 +149,17 @@ class SummonTests(RunTestCase):
             HERMES (h.Hero hero IN {first}[0]) |<| |>|''').replace(
             'HERMES (h.Hero hero IN {first}[0]) |<| |>|', ''), '10', files=FILES)
 
+    def test_generics_from_another_file(self):
+        files = {'box': 'GOLD opened; QUEST open<T>(T x) REWARD T |<| opened += 1;\nECHO(opened + kind(x)); BESTOW x; |>|'
+            'QUEST kind<T>(T x) REWARD SONG |<| BESTOW ORACLE(x); |>|', 'heroes': 'CHEST Hero |<| GOLD hp = 5; |>|'}
+        self.assertPrints('SUMMON "box" AS b; SUMMON "heroes";' + olympus(
+            'Hero h; ECHO(b.open(h).hp + b.open(7)); b.open("");'), '1Hero', '2GOLD', '12', '3SONG', files=files)
+        self.assertErrors('SUMMON "box";' + olympus('GOLD a[2];\nopen(a);\nkind(1);'), files=files)
+        broken = {'box': files['box'].replace('opened + kind(x)', 'x')}
+        self.assertErrors('SUMMON "box";' + olympus('open(1);\nGOLD a[2];\nopen(a);'),
+            ('box', 2, "ECHO can't show an array (GOLD[]). Show its parts one by one (T is GOLD[] here, "
+                'because of line 4 in main.myth)'), files=broken)
+
     def test_mistakes_with_a_short_name(self):
         short = 'SUMMON "heroes" AS h;'
         for body, *expected in [

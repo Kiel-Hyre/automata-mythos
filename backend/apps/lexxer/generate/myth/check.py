@@ -15,6 +15,7 @@ from .datatypes import (
 )
 
 MAX_GOLD = 2 ** 63 - 1
+MAX_COPIES = 50  # of one QUEST with a <T>
 NUMBERS = (GOLD, SILVER)
 
 BUILT_IN = 'built in'  # instead of the node of a QUEST, for the ones in NATIVE
@@ -54,6 +55,12 @@ class QuestInfo:
         self.params = type.params
         self.reward = type.reward
         self.is_called = False
+        # For a QUEST with a <T>, which is copied for each type that T gets
+        self.generics = [name.name for name in node.generics]
+        self.copies = {}  # types -> the QuestInfo of that copy
+        self.bound = {}  # for a copy: T -> its type
+        self.origin = self  # for a copy: what it was copied from
+        self.asked = None  # for a copy: (file, line) of the first call that needs it
 
 
 class Checker:
@@ -82,6 +89,10 @@ class Checker:
         self.types = {}  # TypeName -> the type it turned out to be
         self.scopes = []  # the names inside each block around this place
         self.quest = None  # the QUEST being checked, None in OLYMPUS
+        self.bound = {}  # what each T means in it
+        self.copy = None  # the QuestInfo of the copy being checked
+        self.waiting = []  # copies that still have to be checked
+        self.written = program.quests  # without any copies, for the linter
         self.inside = []  # enclosing 'loop' and 'hydra' blocks
         self.quest_fits = None  # a Name that can stand for a QUEST, see quest_or
         self.kept = []  # each QuestInfo that a variable can hold
@@ -95,6 +106,16 @@ class Checker:
         self.used_files = set()  # (file, a file it needed something from)
 
     def error(self, node, message):
+        if self.copy:
+            # A mistake for every type was already found without a copy
+            place = self.file, node.line, node.char_line
+            if any((e.file, e.line, e.char_line) == place for e in self.ERROR_LIST):
+                return UNKNOWN
+            file, line = self.copy.asked
+            where = f'line {line}' + ('' if file == self.file else f' in {file}.myth')
+            types = ' and '.join(f'{name} is {type}' for name, type in self.copy.bound.items()
+                if len(str(type)) < 50) or 'with this type'
+            message += f' ({types} here, because of {where})'
         self.ERROR_LIST.append(
             MythError(message, SEMANTIC, node.line, node.char_line, self.file))
         return UNKNOWN
@@ -127,7 +148,11 @@ class Checker:
             chest.info = ChestType(chest, chest.name if is_only else f'{chest.name} ({chest.file}.myth)')
         for quest in program.quests:
             self.file = quest.file
+            self.check_generics(quest)
+            quest.source = n.copy_of(quest) if quest.generics else None
+            self.bound = {name.name: UNKNOWN for name in quest.generics}
             quest.info = QuestInfo(quest, self.quest_type(quest))
+            self.bound = {}
         used_by_quests = set(self.used_chests)
         for chest in program.chests:
             self.file = chest.file
@@ -148,10 +173,19 @@ class Checker:
                     self.check_init(var, self.var_type(var))
                     self.hand_over(var.init, var)
         for quest in program.quests:
+            # With a <T>, this finds what is wrong whatever T is
             self.file = quest.file
+            self.bound = {name.name: UNKNOWN for name in quest.generics}
             self.check_quest(quest)
-        self.file, self.quest = self.name, None
+        self.file, self.quest, self.bound = self.name, None, {}
         self.check_block(program.body or [])
+        while self.waiting:
+            self.copy = self.waiting.pop(0)
+            self.file, self.bound = self.copy.node.file, self.copy.bound
+            self.check_quest(self.copy.node)
+        self.copy, self.quest, self.bound = None, None, {}
+        program.quests = [quest for quest in self.written if not quest.generics] + [
+            copy.node for quest in self.written for copy in quest.info.copies.values()]
         self.check_pandoras()
 
         self.ERROR_LIST.sort(key=lambda e: (files.index(e.file), e.line, e.char_line))
@@ -239,6 +273,99 @@ class Checker:
                     f'{target.name!r} is changed on line {self.changed[target].line}')
         self.file = self.name
 
+    # A QUEST with a <T>
+
+    def check_generics(self, quest):
+        inside = {name.name for name in n.walk(quest.params) if isinstance(name, n.TypeName)}
+        seen = set()
+        for name in quest.generics:
+            files = self.places.get(name.name, ())
+            if name.name in seen or self.file in files or self.opened[self.file].intersection(files):
+                self.error(name, f'{name.name!r} already means something else here. Use a new name, like T')
+            elif name.name not in inside:
+                self.error(name, f'What {name.name} is comes from the values you give, so a parameter '
+                    f'needs it too, like {quest.name}<{name.name}>({name.name} x)')
+            seen.add(name.name)
+
+    def copy_for(self, node, quest, args):
+        """The copy of a QUEST with a <T> that fits these values."""
+        bound = {}
+        for param, found in zip(quest.node.params, args):
+            self.bind(param.type_name, param.dims, found, quest.generics, bound)
+        if UNKNOWN in args or UNKNOWN in bound.values():
+            return None
+        for param, arg, found in zip(quest.node.params, node.args, args):
+            names = [name.name for name in n.walk(param.type_name) if isinstance(name, n.TypeName)]
+            missing = next((name for name in names if name in quest.generics and name not in bound), None)
+            if missing and found is NOTHING:
+                self.error(arg, f'{arg.name} has no REWARD, so it has no value to use')
+            elif missing and found is NONE:
+                self.error(arg, f'NONE can be any CHEST, so it does not say what {missing} is')
+            elif missing:
+                shape = 'a QUEST' if param.type_name.name == 'QUEST' else f"{missing}{'[]' * param.dims}"
+                self.error(arg, f'{param.name!r} of {node.name} needs {shape} but got {found}')
+            if missing:
+                return None
+        if len(bound) < len(quest.generics):
+            return None  # one that no parameter has, see check_generics
+        types = tuple(bound[name] for name in quest.generics)
+        if types not in quest.copies:
+            if len(quest.copies) == MAX_COPIES:
+                self.error(node, f'{node.name} would need a copy for more than {MAX_COPIES} types. '
+                    'Does it call itself with another type every time?')
+                return None
+            copy = n.copy_of(quest.node.source)
+            copy.generics = []
+            around = self.file, self.bound
+            self.file, self.bound = copy.file, dict(zip(quest.generics, types))
+            info = copy.info = quest.copies[types] = QuestInfo(copy, self.quest_type(copy))
+            info.bound, info.origin, info.asked = self.bound, quest, (around[0], node.line)
+            self.file, self.bound = around
+            self.waiting.append(info)
+        return quest.copies[types]
+
+    def bind(self, type_name, dims, found, names, bound):
+        """Work out what each T is, by putting a parameter next to its value."""
+        for _ in range(dims):
+            if found is not UNKNOWN:
+                if not isinstance(found, ArrayType):
+                    return
+                found = found.item
+        if isinstance(type_name, n.QuestShape):
+            if isinstance(found, QuestType) and len(found.params) == len(type_name.params):
+                for param, its in zip(type_name.params, found.params):
+                    self.bind(param.type_name, param.dims, its, names, bound)
+                if type_name.reward:
+                    self.bind(type_name.reward, type_name.reward_dims, found.reward, names, bound)
+        elif type_name.name in names and found not in (NONE, NOTHING):
+            bound.setdefault(type_name.name, found)
+
+    def made(self):
+        """What to tell about the copies."""
+        copies = sum(len(quest.info.copies) for quest in self.written)
+        return f", {copies} cop{'y' if copies == 1 else 'ies'} made for a <T>" if copies else ''
+
+    def settled(self, test):
+        """BLESSED or CURSED, when the type that T has in this copy decides it:
+        ``ORACLE(x) == "GOLD"``"""
+        if not self.copy:
+            return None
+        if isinstance(test, n.Unary) and test.op == 'NOT':
+            inner = self.settled(test.operand)
+            return None if inner is None else not inner
+        if not isinstance(test, n.Binary):
+            return None
+        if test.op in ('AND', 'OR'):
+            left, right = self.settled(test.left), self.settled(test.right)
+            decides = test.op == 'OR'
+            if left is decides or right is decides:
+                return decides
+            return None if None in (left, right) else not decides
+        left, right = type_shown(test.left), type_shown(test.right)
+        if test.op not in ('==', '!=') or None in (left, right):
+            return None
+        return (left == right) == (test.op == '==')
+
     def param_type(self, param):
         return array_of(self.type_from(param.type_name), param.dims)
 
@@ -250,7 +377,8 @@ class Checker:
         self.check_block(quest.body, scope=False)
         self.scopes.pop()
         if self.quest.reward is not NOTHING and not always_bestows(quest.body):
-            self.error(quest, f'{quest.name} promises a REWARD of {self.quest.reward}, '
+            of = '' if self.quest.reward is UNKNOWN else f' of {self.quest.reward}'
+            self.error(quest, f'{quest.name} promises a REWARD{of}, '
                 'but can reach its end without a BESTOW')
 
     # Names and types
@@ -289,7 +417,10 @@ class Checker:
         if type_name.name in PRIMITIVES:
             return PRIMITIVES[type_name.name]
         if isinstance(type_name, n.QuestShape):
-            return self.quest_type(type_name)
+            type = self.quest_type(type_name)
+            return UNKNOWN if UNKNOWN in (*type.params, type.reward) else type
+        if type_name.name in self.bound:
+            return self.bound[type_name.name]
         if type_name not in self.types:
             found = self.outside(type_name)
             if isinstance(found, n.Chest):
@@ -352,7 +483,8 @@ class Checker:
 
     def add_symbol(self, node, type, constant=False):
         symbol = Symbol(node, type, self.file, constant, is_global=not self.scopes)
-        self.symbols.append(symbol)
+        if not self.copy:
+            self.symbols.append(symbol)
         if self.scopes:
             self.check_new_name(node)
             *around, scope = self.scopes
@@ -375,6 +507,9 @@ class Checker:
         if isinstance(found, n.Var) and found.symbol:
             return found.symbol
         if self.quest_fits is node:
+            if isinstance(found, n.Quest) and found.generics:
+                return self.error(node, f'{node.name} works with any type, so it can only be called. '
+                    'Put that call in a QUEST of your own and use that one')
             if isinstance(found, n.Quest):
                 return found.info
             if found is BUILT_IN:
@@ -396,8 +531,11 @@ class Checker:
         if var.type_name.name == 'QUEST':
             type = self.kept_quest(var)
         else:
-            type = self.var_type(var)
+            type, inner = self.var_type(var), self.bound.get(var.type_name.name)
+            is_empty = var.init is None or any(var.dims)
             self.check_init(var, type)
+            if is_empty and isinstance(inner, (ArrayType, QuestType)):
+                self.error(var, f'{var.name} needs its values right away')
         if var.constant and var.init is None:
             self.error(var, f'PANDORA {var.name} needs a value, because it can never change')
         # Added last, so that GOLD a = a; doesn't see itself.
@@ -441,6 +579,8 @@ class Checker:
             var.init = self.convert(var.init, type, var.name, checked=True)
 
     def check_literal(self, literal, type, dims):
+        if type is UNKNOWN:
+            type = ArrayType(UNKNOWN)
         if not isinstance(type, ArrayType):
             self.error(literal, 'This array is nested deeper than its declaration')
             return
@@ -527,8 +667,17 @@ class Checker:
                 if isinstance(type, (ArrayType, ChestType)) else f"ECHO can't show {type}")
 
     def check_Trial(self, node):
-        node.branches = [
-            (self.condition(test, 'TRIAL'), body) for test, body in node.branches]
+        branches = []
+        for test, body in node.branches:
+            test = self.condition(test, 'TRIAL')
+            known = self.settled(test)
+            if known:
+                node.verdict = body
+                break
+            if known is None:
+                branches.append((test, body))
+            # Otherwise it is for another type, so it doesn't have to fit this one
+        node.branches = branches
         for _, body in node.branches:
             self.check_block(body)
         self.check_block(node.verdict or [])
@@ -538,6 +687,12 @@ class Checker:
         if subject not in (UNKNOWN, *PRIMITIVES.values()):
             self.error(node.subject, f"HYDRA can't compare {article(subject)}")
             subject = UNKNOWN
+        shown = type_shown(node.subject)
+        if self.copy and shown and all(isinstance(head.value, n.Text) for head in node.heads):
+            # The type decides which HEAD it is, so the others don't have to fit
+            fits = [index for index, head in enumerate(node.heads) if head.value.value == shown]
+            shared = next((head.body for head in node.heads[fits[0]:] if head.body), None) if fits else None
+            node.heads, node.slain = [], shared or node.slain
         self.inside.append('hydra')
         for i, head in enumerate(node.heads):
             head.value = self.convert(head.value, subject, 'This HEAD')
@@ -711,7 +866,7 @@ class Checker:
             return UNKNOWN
         if isinstance(symbol, QuestInfo):
             node.quest = symbol
-            symbol.is_called |= symbol is not self.quest
+            symbol.is_called |= not self.quest or symbol is not self.quest.origin
             self.kept.append(symbol)
             return symbol.type
         node.symbol = symbol
@@ -747,7 +902,7 @@ class Checker:
         if node.name not in PRIMITIVES and node.name != 'GEMINI':
             found = self.called(node)
         is_quest = isinstance(found, (QuestInfo, QuestType))
-        fits = [isinstance(wanted, QuestType) for wanted in found.params] if is_quest else []
+        fits = [isinstance(wanted, QuestType) or wanted is UNKNOWN for wanted in found.params] if is_quest else []
         args = [self.quest_or(arg) if fit else self.expr(arg)
             for arg, fit in zip_longest(node.args, fits[:len(node.args)])]
         if node.name in PRIMITIVES:
@@ -761,6 +916,11 @@ class Checker:
         name = describe(node.callee or node)
         if len(args) != len(found.params):
             self.error(node, f'{name} takes {count(len(found.params))} but got {len(args)}')
+        if node.target and node.target.generics:
+            node.target = self.copy_for(node, found, args) if len(args) == len(found.params) else None
+            if not node.target:
+                return found.reward
+            found = node.target
         params = node.target.node.params if node.target else []
         for i, (arg, wanted) in enumerate(zip(node.args, found.params)):
             what = f'{params[i].name!r} of {name}' if params else f'Value {i + 1} of {name}'
@@ -782,7 +942,7 @@ class Checker:
         found = None if symbol else self.outside(node)
         if isinstance(found, n.Quest):
             node.target = found.info
-            node.target.is_called |= node.target is not self.quest
+            node.target.is_called |= not self.quest or node.target is not self.quest.origin
             return node.target
         if found is BUILT_IN:
             node.name = node.name.rpartition('.')[2]
@@ -895,6 +1055,15 @@ class Checker:
 def quest_tip(node):
     """yow = x(); runs x, while yow = x; is about the QUEST itself."""
     return '. Leave the ( ) out to use the QUEST itself' if isinstance(node, n.Call) else ''
+
+
+def type_shown(node):
+    """The type that ORACLE(x) gives, or the text itself: "GOLD" """
+    if isinstance(node, n.Text):
+        return node.value
+    if isinstance(node, n.Call) and node.name == 'ORACLE' and isinstance(node.args[0], n.Name):
+        return str(node.args[0].type)
+    return None
 
 
 def article(type):

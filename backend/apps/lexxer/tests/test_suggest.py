@@ -59,7 +59,7 @@ class SuggestTests(unittest.TestCase):
         self.assertEqual(sorted(native), sorted(NATIVE))
         grammar = (Path(__file__).parents[1] / 'generate/myth/syn.py').read_text(encoding='utf-8')
         self.assertEqual(set(parentheses),
-            set(re.findall(r'(\w+) OPPAR', grammar)) - {'ID', 'QUEST', 'gives'})
+            set(re.findall(r'(\w+) OPPAR', grammar)) - {'ID', 'QUEST', 'gives', 'GT_OP'})
 
     def test_suggestions(self):
         self.assertSuggests({
@@ -141,6 +141,14 @@ class SuggestTests(unittest.TestCase):
             'QUEST<GOLD> how(': None}
         answers = self.ask(*(['parameterHelp', program + typed, '', FILES] for typed in cases))
         self.assertEqual([answer and answer['parameters'] for answer in answers], list(cases.values()))
+
+    def test_generics(self):
+        program = '?? Shows it\nQUEST show<Thing, U>(Thing item, U unit) |<| Thing thirst; '
+        self.assertSuggests({'Th': ['Thing', 'thirst'], 'i': ['item', 'IN'], 'Thing n': [], 'U': ['U', 'unit']}, program)
+        help, none = self.ask(*(['parameterHelp', program + typed, '', FILES] for typed in ('show(1, ', 'QUEST a<T>(')))
+        self.assertEqual((help['parameters'], help['detail'], none), (['Thing item', 'U unit'], 'Shows it', None))
+        answer, = self.ask(['suggest', 'SUMMON "lib"; OLYMPUS |<| T', '', {'lib': 'QUEST f<Thing>(Thing a) |<| |>|'}])
+        self.assertEqual([option['text'] for option in answer['options']], ['TRIAL'])
 
     def test_where_a_summon_goes(self):
         cases = {
