@@ -49,6 +49,9 @@ export default {
     files: "showActive",
     activeId: "showActive"
   },
+  mounted() {
+    this.showActive();
+  },
   methods: {
     async showActive() {
       await this.$nextTick();

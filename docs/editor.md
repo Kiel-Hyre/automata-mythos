@@ -6,8 +6,8 @@ of the results moves them to the bottom of the page and back.
 
 ## Files
 
-- **+** in the list of files makes a new one. The pencil renames a file and the
-  bin deletes it. Library files come with Mythos, and can only be read.
+- **+** in the list of files makes a new one. Other files use it with `SUMMON`
+  and its name. The pencil renames a file and the bin deletes it. Library files come with Mythos, and can only be read.
 - A file with a triangle in front of it has an `OLYMPUS`, so it can run.
 - Closing a tab doesn't delete the file. Click it in the list to open it again.
 - **File > Open** adds `.myth` files from your computer, and **Download** saves
@@ -22,6 +22,8 @@ want to keep.
 
 - **Suggestions** show words and names that fit. Tab or Enter picks one, Esc
   closes the list. Inside `SUMMON ""` you get the names of your files.
+- Something from a file that you didn't summon yet is also in the list. When you
+  pick it, the editor writes the `SUMMON` at the top for you.
 - **Parameter help** shows what goes between the parentheses of a quest or a
   word like `CHRONO`, with the part you are at in bold.
 - **Problems** are underlined, red for errors and yellow for warnings. Point at
@@ -39,6 +41,11 @@ output and press Enter. **Stop** ends a program that is still running.
 
 The other tabs show the **Problems** in this file and in what it summons, the
 **Tokens** that the compiler found, and the **WebAssembly** that it made.
+
+## Guide
+
+The **Guide** menu opens these documents next to your program. **Open in
+editor** below an example adds it to your files, so you can run and change it.
 
 ## Format
 

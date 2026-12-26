@@ -6,6 +6,7 @@ import "codemirror/addon/edit/matchbrackets";
 import "codemirror/addon/edit/closebrackets";
 import "codemirror/addon/selection/active-line";
 import "codemirror/addon/display/fullscreen";
+import "codemirror/addon/display/placeholder";
 import "codemirror/addon/search/searchcursor";
 import "codemirror/addon/search/search";
 import "codemirror/addon/scroll/simplescrollbars";
@@ -21,7 +22,7 @@ import "codemirror/addon/hint/show-hint.css";
 import "codemirror/addon/lint/lint.css";
 import "./editor.css";
 
-import { WORDS, parameterHelp, suggest } from "./words.mjs";
+import { WORDS, lineForSummon, parameterHelp, suggest } from "./words.mjs";
 
 const ATOMS = ["BLESSED", "CURSED", "NONE"];
 const KEYWORDS = Object.keys(WORDS).filter(word => !ATOMS.includes(word));
@@ -65,18 +66,31 @@ function hint(cm) {
   const to = cm.getCursor();
   const { typed, options } = suggest(...around(cm));
   return {
-    list: options.map(option => ({ ...option, render: drawHint })),
+    list: options.map(option => ({
+      ...option,
+      render: drawHint,
+      hint: option.summon && pickAndSummon
+    })),
     from: CodeMirror.Pos(to.line, to.ch - typed.length),
     to
   };
+}
+
+/** Pick something from a file that isn't summoned yet. */
+function pickAndSummon(cm, { from, to }, { text, summon }) {
+  cm.operation(() => {
+    cm.replaceRange(text, from, to, "complete");
+    const top = CodeMirror.Pos(lineForSummon(cm.getValue()), 0);
+    cm.replaceRange(`SUMMON "${summon}";\n`, top, top, "complete");
+  });
 }
 
 /** Enter picks a word, unless it was already typed in full. */
 function pickOrGoOn(cm, handle) {
   const { list, from, to } = handle.data;
   const chosen = document.querySelector(".CodeMirror-hint-active");
-  const word = chosen && list[chosen.hintId] && list[chosen.hintId].text;
-  if (word === cm.getRange(from, to)) {
+  const { text, summon } = (chosen && list[chosen.hintId]) || {};
+  if (text === cm.getRange(from, to) && !summon) {
     handle.close();
     return CodeMirror.Pass;
   }

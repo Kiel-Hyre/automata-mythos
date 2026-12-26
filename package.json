@@ -10,6 +10,7 @@
     "@fortawesome/fontawesome-free": "^5.15.2",
     "axios": "^1.7.0",
     "file-saver": "^2.0.5",
+    "marked": "^4.3.0",
     "roboto-fontface": "*",
     "typeface-fira-mono": "^1.1.13",
     "vue": "^2.7.16",

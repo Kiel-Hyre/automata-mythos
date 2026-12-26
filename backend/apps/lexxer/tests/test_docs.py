@@ -31,9 +31,11 @@ class DocsTests(RunTestCase):
         self.assertGreater(count, 30)
 
     def check_block(self, block, files):
+        # The same choice as in src/guide.js, where these open in the editor
         if 'OLYMPUS |<|' not in block:
-            if not check_source(block, files=files).errors:
-                return  # only declarations
+            if FILE_NAME.match(block) or re.search(r'^(QUEST|CHEST)\b', block, re.MULTILINE):
+                self.assertEqual(check_source(block, files=files).errors, [])
+                return
             block = olympus(block)
         self.assertEqual(compile_source(block, files=files).errors, [])
         answer = self.run_program(block, '20', files=files)

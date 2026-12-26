@@ -127,7 +127,7 @@ class BasicsTests(RunTestCase):
             ('ROUND(2.4)', '2'), ('ROUND(7)', '7'), ('ROOT(2)', '1.41421'))
         self.assertFails(olympus('ECHO(ABSOLUTE(-9223372036854775807 - 1));', 'basics'),
             'too big for GOLD', 2)
-        self.assertFails(olympus('ECHO(ROOT(-1));', 'basics'), 'has no answer', 20, file=1)
+        self.assertFails(olympus('ECHO(ROOT(-1));', 'basics'), 'has no answer', 23, file=1)
 
     def test_songs_and_arrays(self):
         self.check(
@@ -157,3 +157,16 @@ class BasicsTests(RunTestCase):
             [error] = compile_source(olympus(f'{name}(1);')).errors
             self.assertEqual(error.message,
                 f'{name} is in basics.myth. Write SUMMON "basics"; at the top to use it')
+
+    def test_names_in_files_that_are_not_summoned(self):
+        files = {'party':
+            '?? QUEST fake()\nCHEST Hero |<| GOLD hp; |>|\nQUEST hit(GOLD a) |<| ECHO(a); |>|'}
+        for body, message in {
+            'hit(1);': """'hit' is in party.myth. Write SUMMON "party"; at the top to use it""",
+            'Hero h;': """'Hero' is in party.myth. Write SUMMON "party"; at the top to use it""",
+            'fake();': "There is no QUEST named 'fake'",
+            'hits(1);': "There is no QUEST named 'hits'",
+        }.items():
+            errors = check_source(olympus(body), files=files).errors
+            self.assertEqual([error.message for error in errors], [message])
+        self.assertEqual(check_source(olympus('hit(1);', 'party'), files=files).errors, [])

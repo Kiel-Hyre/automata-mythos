@@ -10,10 +10,10 @@ module.exports = {
 
   chainWebpack: config => {
     config.plugin("html").tap(([options]) => [{ ...options, title: "Mythos" }]);
-    // Import .myth files as text, for the Examples menu
+    // Import these as text, for the Examples menu and the guide
     config.module
-      .rule("myth")
-      .test(/\.myth$/)
+      .rule("text")
+      .test(/\.(myth|md)$/)
       .type("asset/source");
   }
 };

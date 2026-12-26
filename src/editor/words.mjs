@@ -243,6 +243,40 @@ function everythingIn(source, files) {
   return found;
 }
 
+/** Files that could be summoned as well: not a program, and not in a circle. */
+function notSummoned(source, files) {
+  const already = summonedBy(source);
+  // The file with the cursor isn't in files, so what needs it doesn't fit
+  const fits = (name, seen = []) =>
+    has(files, name) &&
+    !seen.includes(name) &&
+    summonedBy(files[name]).every(other => fits(other, [...seen, name]));
+  return Object.keys(files).filter(
+    name => !already.includes(name) && !hasOlympus(files[name]) && fits(name)
+  );
+}
+
+/** What is in those files. Picking one of these also writes the SUMMON. */
+function fromOtherFiles(typed, source, files, known) {
+  return notSummoned(source, files).flatMap(summon => {
+    const { names } = declarationsIn(files[summon], true);
+    if (summon === "basics") {
+      for (const word of Object.keys(NATIVE)) names[word] = "QUEST";
+    }
+    return Object.keys(names)
+      .filter(text => !(text in known))
+      .filter(text => text.toLowerCase().startsWith(typed.toLowerCase()))
+      .sort()
+      .map(text => ({ text, detail: `adds SUMMON "${summon}"`, summon }));
+  });
+}
+
+/** The line where one more SUMMON goes: below the others, or at the top. */
+export function lineForSummon(source) {
+  const lines = source.split(/\bOLYMPUS\b/)[0].split("\n");
+  return lines.map(line => /^\s*SUMMON\b/.test(line)).lastIndexOf(true) + 1;
+}
+
 /** The ones that start with what was typed, the same capitals first. */
 function startingWith(typed, words) {
   const rank = ({ text }) => (text.startsWith(typed) ? 0 : 1);
@@ -258,7 +292,7 @@ function startingWith(typed, words) {
  * @param {string} before the program up to the cursor
  * @param {string} after the rest of it
  * @param {Object<string, string>} files the text of the other files by name
- * @returns {{typed: string, options: {text: string, detail: string}[]}}
+ * @returns {{typed: string, options: {text: string, detail: string, summon?: string}[]}}
  */
 export function suggest(before, after, files = {}) {
   const line = before.slice(before.lastIndexOf("\n") + 1);
@@ -277,10 +311,8 @@ export function suggest(before, after, files = {}) {
   if (/^\d/.test(typed) || inText(line)) return nothing;
 
   // Leave out the word itself, it isn't finished yet
-  const { names, fields, types } = everythingIn(
-    `${start} ${after.replace(/^\w*/, "")}`,
-    files
-  );
+  const source = `${start} ${after.replace(/^\w*/, "")}`;
+  const { names, fields, types } = everythingIn(source, files);
   const code = mask(line.slice(0, line.length - typed.length)).trimEnd();
   if (code.endsWith(".")) {
     const isNumber = /(?:^|\W)\d+\.$/.test(code);
@@ -289,7 +321,14 @@ export function suggest(before, after, files = {}) {
   // Someone is making up a new name here
   const isNew = new RegExp(`\\b(?:${types.join("|")}|CHEST|QUEST)$`).test(code);
   if (isNew || !typed) return nothing;
-  return { typed, options: startingWith(typed, { ...names, ...WORDS }) };
+  const known = { ...names, ...WORDS };
+  return {
+    typed,
+    options: [
+      ...startingWith(typed, known),
+      ...fromOtherFiles(typed, source, files, known)
+    ]
+  };
 }
 
 /** Is the end of this line inside a string or a comment? */

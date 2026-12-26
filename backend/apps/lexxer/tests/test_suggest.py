@@ -31,6 +31,7 @@ QUEST zap(God who,
   GOLD volts) |<| GOLD zeta; |>|
 OLYMPUS |<| GOLD zest; |>|
 '''
+WORDS = {*reserved_words, 'BLESSED', 'CURSED'}
 FILES = {**LIBRARY, 'gods': GODS, 'titans': 'GOLD zoom;'}
 
 
@@ -49,7 +50,8 @@ class SuggestTests(unittest.TestCase):
             ['suggest', program + typed, '\n|>|\n', FILES] for typed in cases))
         for (typed, expected), answer in zip(cases.items(), answers, strict=True):
             with self.subTest(typed):
-                self.assertEqual([option['text'] for option in answer['options']], expected)
+                self.assertEqual([option['text'] for option in answer['options']
+                    if 'summon' not in option], expected)  # see test_what_is_not_summoned_yet
 
     def test_words_are_those_of_the_compiler(self):
         words, native, parentheses = self.ask(['WORDS'], ['NATIVE'], ['PARENTHESES'])
@@ -93,6 +95,34 @@ class SuggestTests(unittest.TestCase):
         self.assertSuggests({'"': ['basics', 'gods', 'titans'], '"g': ['gods'], '"gods': [], '"x': []},
             'SUMMON ')
         self.assertSuggests({'z': []}, '?? SUMMON "gods";\n')
+
+    def test_what_is_not_summoned_yet(self):
+        files = {
+            **LIBRARY, 'party': 'SUMMON "basics"; CHEST Hero |<| SONG hero_name; |>|\n'
+                'PANDORA GOLD HOPE = 1; QUEST hit(GOLD hurt) |<| GOLD hidden; |>|',
+            'program': 'QUEST hidden() |<| |>| OLYMPUS |<| |>|',
+            'needs_us': 'SUMMON "main"; QUEST hidden() |<| |>|',
+            'circle': 'SUMMON "needs_us"; QUEST hidden() |<| |>|'}
+
+        def options(before):
+            answer, = self.ask(['suggest', before, '; |>|', files])
+            return [(o['text'], o.get('summon')) for o in answer['options'] if o['text'] not in WORDS]
+
+        self.assertEqual(options('OLYMPUS |<| h'),
+            [('HOPE', 'party'), ('Hero', 'party'), ('hit', 'party')])
+        self.assertEqual(options('OLYMPUS |<| hit'), [('hit', 'party')])
+        self.assertEqual(options('OLYMPUS |<| MEAS'), [('MEASURE', 'basics')])
+        self.assertEqual(options('SUMMON "party"; OLYMPUS |<| h'),
+            [('hit', None), ('HOPE', None), ('Hero', None)])
+        self.assertEqual(options('QUEST hit() |<| |>| OLYMPUS |<| hi'), [('hit', None)])
+        self.assertEqual(options('OLYMPUS |<| x.h'), [])
+
+    def test_where_a_summon_goes(self):
+        cases = {
+            '': 0, 'OLYMPUS |<|\n|>|': 0, '?? hi\nGOLD x;': 0, 'SUMMON "a";\nGOLD x;': 1,
+            '?? hi\nSUMMON "a";\n\n  SUMMON "b";\nOLYMPUS |<|\nSUMMON "c";': 4}
+        self.assertEqual(self.ask(*(['lineForSummon', source] for source in cases)),
+            list(cases.values()))
 
     def test_the_word_itself_is_not_a_suggestion(self):
         answers = self.ask(['suggest', 'OLYMPUS |<| co', 'unt; |>|'],

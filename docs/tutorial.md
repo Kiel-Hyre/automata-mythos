@@ -1,7 +1,7 @@
 # Your first myths
 
 A short walk through Mythos. Type each program into the editor and press
-**Run**, or open the finished ones from the **Examples** menu.
+**Run**. In the **Guide** tab of the page, **Open in editor** does the typing.
 
 ## 1. Say something
 
@@ -158,11 +158,11 @@ decimals. `SILVER(...)` turns the total into a `SILVER` first, to keep them.
 
 ## 9. Make a project
 
-When a program grows, split it up. Press **+** in the list of files, and name
-the new file `heroes`:
+When a program grows, split it up. Press **+** in the list of files, name the
+new file `party`, and put this in it:
 
 ```mythos
-?? heroes.myth
+?? party.myth
 CHEST Hero |<|
   SONG name = "Nobody";
   GOLD hp = 100;
@@ -177,7 +177,7 @@ Then use it from the first file:
 
 ```mythos
 ?? main.myth
-SUMMON "heroes";
+SUMMON "party";
 
 OLYMPUS |<|
   Hero hero;
@@ -186,7 +186,10 @@ OLYMPUS |<|
 |>|
 ```
 
-**Run** works from both files. `heroes.myth` has no `OLYMPUS`, so then the
+You can also start typing `show` or `Hero` in the first file and pick it from
+the suggestions. The editor then writes the `SUMMON` for you.
+
+**Run** works from both files. `party.myth` has no `OLYMPUS`, so then the
 program that summons it starts.
 
 ## Where to go next

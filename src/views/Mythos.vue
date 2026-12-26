@@ -80,7 +80,7 @@
         @show="openFromList"
         @rename="askName"
         @delete="remove"
-        @new="addFile('Untitled')"
+        @new="askName(null)"
       />
       <split-panes
         slot="second"
@@ -149,6 +149,7 @@
               </v-tab>
               <v-tab>Tokens</v-tab>
               <v-tab>WebAssembly</v-tab>
+              <v-tab>Guide</v-tab>
             </v-tabs>
             <button
               v-if="!isNarrow"
@@ -239,6 +240,18 @@
               </p>
               <pre v-else class="code px-4 py-3" v-text="wat" />
             </div>
+
+            <!-- Stays once it was opened, so you can go on where you were -->
+            <guide
+              v-if="isGuideOpened"
+              v-show="tab === 4"
+              ref="guide"
+              :documents="documents"
+              :document="guide.document"
+              :section="guide.section"
+              @go="openGuide"
+              @open="openExample"
+            />
           </div>
         </section>
       </split-panes>
@@ -253,25 +266,31 @@
       @change="uploadFiles"
     />
     <v-snackbar v-model="showNotice" timeout="2000">{{ notice }}</v-snackbar>
-    <v-dialog v-model="showRename" width="420">
+    <v-dialog v-model="showNaming" width="420">
       <v-card>
-        <v-form @submit.prevent="rename">
-          <v-card-title>Rename</v-card-title>
+        <v-form @submit.prevent="nameFile">
+          <v-card-title>{{ renamed ? "Rename" : "New file" }}</v-card-title>
           <v-card-text>
             <v-text-field
-              v-if="showRename"
+              v-if="showNaming"
               v-model="newName"
               autofocus
               filled
               label="File name"
               suffix=".myth"
               maxlength="100"
-              :error-messages="nameProblem"
+              persistent-hint
+              :hint="
+                `Use it in other files with SUMMON &quot;${toName(
+                  newName
+                )}&quot;;`
+              "
+              :error-messages="newName ? nameProblem : ''"
             />
           </v-card-text>
           <v-card-actions>
             <v-spacer />
-            <v-btn text class="text-none" @click="showRename = false">
+            <v-btn text class="text-none" @click="showNaming = false">
               Cancel
             </v-btn>
             <v-btn
@@ -282,7 +301,7 @@
               light
               :disabled="Boolean(nameProblem)"
             >
-              Rename
+              {{ renamed ? "Rename" : "Create" }}
             </v-btn>
           </v-card-actions>
         </v-form>
@@ -469,9 +488,13 @@ main.panes {
     gap: 0;
     padding: 0 8px;
   }
+  /* Only the pillar, there is no room for the name */
   .logo {
-    width: 84px;
-    margin-right: 0;
+    width: 18px;
+    height: 22px;
+    margin-right: 4px;
+    object-fit: cover;
+    object-position: left;
   }
   .menu-button {
     padding: 0 8px !important;

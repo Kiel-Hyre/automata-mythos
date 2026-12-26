@@ -1,5 +1,8 @@
 ?? The QUESTs that most programs need. Bring them in with SUMMON "basics";
 ??
+?? You don't need this file to turn one type into another. GOLD(x), SILVER(x),
+?? SONG(x) and FATE(x) always work: GOLD age = GOLD("42");
+??
 ?? These four are part of this file too, but they are built into the compiler,
 ?? because a QUEST can't take more than one type:
 ??   MEASURE(x)       how many items an array has, or characters a SONG has

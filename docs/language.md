@@ -299,11 +299,12 @@ read but not changed.
 
 ## SUMMON: several files
 
-`SUMMON "heroes";` brings in the `CHEST`s, `QUEST`s and variables of
-`heroes.myth`. Write it at the top, before anything else.
+`SUMMON "arena";` brings in the `CHEST`s, `QUEST`s and variables of
+`arena.myth`, another file in your list of files. Write it at the top, before
+anything else.
 
 ```mythos
-?? heroes.myth
+?? arena.myth
 CHEST Hero |<|
   SONG name;
   GOLD hp = 100;
@@ -316,7 +317,7 @@ QUEST hit(Hero hero, GOLD damage) |<|
 
 ```mythos
 ?? main.myth
-SUMMON "heroes";
+SUMMON "arena";
 
 OLYMPUS |<|
   Hero ajax;
@@ -327,7 +328,7 @@ OLYMPUS |<|
 
 - A name can only be declared once in all the files of a program together.
 - A file can only use what is in the files it summons itself. When `main`
-  summons `heroes`, and `heroes` summons `weapons`, then `main` needs its own
+  summons `arena`, and `arena` summons `weapons`, then `main` needs its own
   `SUMMON "weapons";` to use what is in there.
 - Two files can't summon each other. Move what both need to a third file.
 - An `OLYMPUS` in a file that is summoned doesn't run.

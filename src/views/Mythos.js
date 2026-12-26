@@ -29,14 +29,42 @@ import { recall, remember } from "@/storage";
 // Tabs, in the order of Mythos.vue
 const TERMINAL = 0;
 const PROBLEMS = 1;
+const GUIDE = 4;
+
+const DOCUMENTS = [
+  { name: "tutorial", title: "First steps" },
+  { name: "language", title: "The language" },
+  { name: "editor", title: "The editor" },
+  { name: "compiler", title: "The compiler" }
+];
 
 const MAX_ERRORS = 10; // in the terminal, the Problems tab has them all
+
+/** What an empty file shows. */
+const startingHelp = name => `Write a program here:
+
+  OLYMPUS |<|
+    ECHO("Hello!");
+  |>|
+
+Or write QUESTs and CHESTs for your other files. Those get them
+with SUMMON "${name}"; at the top.`;
+
+/** How many files an example has, when there are more. */
+function countFiles(code) {
+  const own = name => (EXAMPLES.has(name) ? filesOf(EXAMPLES.get(name)) : []);
+  const filesOf = text =>
+    summonedBy(text).flatMap(name => [name, ...own(name)]);
+  const others = new Set(filesOf(code).filter(name => EXAMPLES.has(name)));
+  return others.size ? `${others.size + 1} files` : "";
+}
 
 export default {
   components: {
     codemirror,
     FileList,
     FileTabs,
+    Guide: () => import("@/components/Guide.vue"),
     SplitPanes,
     Terminal
   },
@@ -46,7 +74,7 @@ export default {
         {
           name: "File",
           items: [
-            { name: "New", action: () => this.addFile("Untitled") },
+            { name: "New...", action: () => this.askName(null) },
             { name: "Open...", shortcut: "Ctrl+O", action: this.open },
             { name: "Rename...", action: () => this.askName(this.file) },
             { name: "Download", action: this.download }
@@ -57,10 +85,25 @@ export default {
           // The others are only there to be summoned
           items: [...EXAMPLES]
             .filter(([, code]) => hasOlympus(code))
-            .map(([name]) => ({
+            .map(([name, code]) => ({
               name: name.replace(/_/g, " "),
+              shortcut: countFiles(code),
               action: () => this.openExample(name)
             }))
+        },
+        {
+          name: "Guide",
+          items: [
+            ["First steps", "tutorial"],
+            ["Use several files", "language", "summon-several-files"],
+            ["Convert values", "language", "from-one-type-to-another"],
+            ["Everything in the language", "language"],
+            ["The editor", "editor"],
+            ["How the compiler works", "compiler"]
+          ].map(([name, document, section]) => ({
+            name,
+            action: () => this.openGuide(document, section)
+          }))
         }
       ],
       cmOptions: {
@@ -114,7 +157,10 @@ export default {
       formatting: false,
       notice: "",
       showNotice: false,
-      showRename: false,
+      documents: DOCUMENTS,
+      guide: { document: "tutorial", section: "" },
+      isGuideOpened: false,
+      showNaming: false,
       renamed: null,
       newName: ""
     };
@@ -364,6 +410,7 @@ export default {
         hideParameters(cm);
         cm.swapDoc(this.docs.get(file.id));
         cm.setOption("readOnly", file.isLibrary);
+        cm.setOption("placeholder", startingHelp(file.name));
         this.errors = [];
         this.warnings = [];
         cm.performLint();
@@ -376,16 +423,22 @@ export default {
       this.files.push(file);
       this.show(file);
     },
-    openExample(name) {
-      const code = EXAMPLES.get(name);
+    /** Open an example, or a program from another Map of name to text. */
+    openExample(name, from = EXAMPLES) {
+      const code = from.get(name);
       // What it summons has to be there too
       for (const other of summonedBy(code)) {
         const isThere = this.files.some(file => file.name === other);
-        if (!isThere && EXAMPLES.has(other)) this.openExample(other);
+        if (!isThere && from.has(other)) this.openExample(other, from);
       }
       const open = this.files.find(file => file.code === code);
       if (open) this.show(open);
-      else this.addFile(name, code);
+      else this.addFile(name, code, code);
+    },
+    openGuide(document, section = "") {
+      this.guide = { document, section };
+      this.tab = GUIDE;
+      if (this.$refs.guide) this.$refs.guide.scroll();
     },
     openFromList(file) {
       this.show(file);
@@ -460,18 +513,26 @@ export default {
         .replace(/[~"#%&*:<>?/\\{|}]+/g, "")
         .trim();
     },
+    /** Ask for a new name for a file, or for the name of a new one. */
     askName(file) {
-      if (file.isLibrary)
+      if (file && file.isLibrary)
         return this.tell(`${file.name}.myth can't be changed`);
       this.renamed = file;
-      this.newName = file.name;
-      this.showRename = true;
+      this.newName = file ? file.name : "";
+      this.showNaming = true;
     },
-    rename() {
+    nameFile() {
       if (this.nameProblem) return;
-      this.renamed.name = this.toName(this.newName);
-      this.showRename = false;
-      this.editor.performLint();
+      const name = this.toName(this.newName);
+      this.showNaming = false;
+      if (this.renamed) {
+        this.renamed.name = name;
+        this.editor.performLint();
+      } else {
+        this.addFile(name);
+      }
+      // The dialog gives the focus back to the button that opened it
+      this.$nextTick(() => this.editor.focus());
     },
     store() {
       clearTimeout(this.storing);
@@ -573,6 +634,7 @@ export default {
     tab(tab) {
       // A hidden terminal can't scroll
       if (tab === TERMINAL) this.$refs.terminal.showEnd();
+      if (tab === GUIDE) this.isGuideOpened = true;
     },
     isStacked() {
       this.$refs.terminal.showEnd();

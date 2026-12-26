@@ -20,6 +20,12 @@ div.cm-s-mbo.CodeMirror span.CodeMirror-nonmatchingbracket {
   color: #ff8a80;
 }
 
+.CodeMirror pre.CodeMirror-placeholder {
+  padding: 0 4px;
+  color: #a0a0a0;
+  white-space: pre-wrap;
+}
+
 .CodeMirror-overlayscroll-horizontal div,
 .CodeMirror-overlayscroll-vertical div {
   background: #6b6b6b;

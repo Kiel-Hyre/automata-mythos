@@ -193,7 +193,7 @@ def check(source, name, files, runs):
         tree, summons = join(trees)
         # The main file first, that is the one the browser calls file 0
         result.files = [name, *(file for file in trees if file != name)]
-        checker = Checker(tree, name, summons)
+        checker = Checker(tree, name, summons, files)
         result.errors = checker.check()
         if not result.errors:
             result.warnings = in_file(name, Linter(checker).lint())

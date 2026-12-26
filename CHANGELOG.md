@@ -27,6 +27,7 @@ their syntax.
 - A formatter, **Format** or Shift+Alt+F.
 - An editor for projects: a list of files, tabs, suggestions, parameter help,
   and parts that you can resize and move.
+- A **Guide** in the page, with examples that open in the editor.
 - Examples, documentation and tests.
 
 ### Fixed

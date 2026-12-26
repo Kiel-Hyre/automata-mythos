@@ -2,6 +2,7 @@
 Checker: gives every name and value in the syntax tree a meaning and a type,
 and reports programs that are well formed but don't make sense.
 """
+import re
 from difflib import get_close_matches
 
 from . import nodes as n
@@ -55,13 +56,15 @@ class Checker:
 
     """
     Checks a program with everything it SUMMONs. ``program`` has the parts of
-    every file, and ``summons`` says which files each file asked for.
+    every file, and ``summons`` says which files each file asked for. ``files``
+    has the text of the whole project, for telling where something is.
     """
 
-    def __init__(self, program, name='main', summons=None):
+    def __init__(self, program, name='main', summons=None, files=None):
         self.program = program
         self.name = name
         self.summons = summons or {name: set()}
+        self.project = files or {}
         self.file = name  # the one being checked
         self.ERROR_LIST = []
         self.chests = {}
@@ -231,8 +234,7 @@ class Checker:
         name = type_name.name
         found = PRIMITIVES.get(name) or self.chests.get(name)
         if report and not found:
-            self.error(type_name, f'There is no CHEST named {name!r}'
-                + self.suggest(name, self.chests))
+            self.unknown('CHEST', type_name, self.chests)
         elif report and name in self.chests:
             self.reach(type_name, next(c.file for c in self.program.chests if c.name == name))
         if report:  # otherwise it is a second look at the same words
@@ -252,6 +254,16 @@ class Checker:
             elif file not in self.summons[self.file]:
                 self.error(node, f'{node.name!r} is in {file}.myth. Write SUMMON "{file}"; '
                     'at the top to use it')
+
+    def unknown(self, kind, node, options):
+        """There is no CHEST or QUEST with this name. Is it in another file?"""
+        for file, source in self.project.items():
+            if file not in self.summons and re.search(
+                    rf'^[^?"]*\b{kind}\s+{node.name}\b', source, re.MULTILINE):
+                return self.error(node, f'{node.name!r} is in {file}.myth. Write '
+                    f'SUMMON "{file}"; at the top to use it')
+        return self.error(node, f'There is no {kind} named {node.name!r}'
+            + self.suggest(node.name, options))
 
     def needs(self, file, other):
         return any(name == other or self.needs(name, other) for name in self.summons[file])
@@ -604,8 +616,7 @@ class Checker:
         if node.name in NATIVE:
             self.reach(node, BASICS)
             return self.native(node, args)
-        return self.error(node, f'There is no QUEST named {node.name!r}'
-            + self.suggest(node.name, [*self.quests, *QUESTS]))
+        return self.unknown('QUEST', node, [*self.quests, *QUESTS])
 
     def conversion(self, node, wanted, found):
         if found is not UNKNOWN and found not in CONVERSIONS[wanted]:
