@@ -73,16 +73,12 @@ const help = (before, files = FILES) => parameterHelp(before, "", files);
 
 test("the words are those of the compiler", () => {
   const lexer = read("src/lexer.rs");
-  const reserved = [...lexer.matchAll(/"(\w+)" "reserved word"/g)].map(
-    ([, name]) => name.replace("_OP", "")
-  );
+  const reserved = [
+    ...lexer.matchAll(/"(\w+)" "reserved word"/g)
+  ].map(([, name]) => name.replace("_OP", ""));
   equal(
     Object.keys(WORDS).sort(),
-    [
-      ...reserved.filter(word => word !== "BOOL"),
-      "BLESSED",
-      "CURSED"
-    ].sort()
+    [...reserved.filter(word => word !== "BOOL"), "BLESSED", "CURSED"].sort()
   );
   const natives = /const NATIVE[^=]*= \[([^\]]*)\]/.exec(
     read("src/library.rs")
@@ -343,10 +339,7 @@ test("where a SUMMON goes", () => {
     ["OLYMPUS |<|\n|>|", 0],
     ["?? hi\nGOLD x;", 0],
     ['SUMMON "a";\nGOLD x;', 1],
-    [
-      '?? hi\nSUMMON "a";\n\n  SUMMON "b";\nOLYMPUS |<|\nSUMMON "c";',
-      4
-    ]
+    ['?? hi\nSUMMON "a";\n\n  SUMMON "b";\nOLYMPUS |<|\nSUMMON "c";', 4]
   ]) {
     equal(lineForSummon(source), line, source);
   }
@@ -441,7 +434,9 @@ test("words that need parentheses", () => {
   // These two can have them, around what comes next
   const others = ["BESTOW", "NOT"];
   equal(
-    Object.keys(WORDS).filter(needsThem).sort(),
+    Object.keys(WORDS)
+      .filter(needsThem)
+      .sort(),
     [...others, ...Object.keys(PARENTHESES)].sort()
   );
 });

@@ -38,14 +38,14 @@
             >
               {{ icon(file) }}
             </v-icon>
-            {{ file.name }}.myth
+            {{ pathOf(file.name) }}
           </button>
           <template v-if="!file.isLibrary">
             <button
               type="button"
               class="project-action"
               title="Rename"
-              :aria-label="`Rename ${file.name}.myth`"
+              :aria-label="`Rename ${pathOf(file.name)}`"
               @click="$emit('rename', file)"
             >
               <v-icon size="11">fa-pen</v-icon>
@@ -54,7 +54,7 @@
               type="button"
               class="project-action"
               title="Delete"
-              :aria-label="`Delete ${file.name}.myth`"
+              :aria-label="`Delete ${pathOf(file.name)}`"
               @click="$emit('delete', file)"
             >
               <v-icon size="11">fa-trash</v-icon>
@@ -62,19 +62,42 @@
           </template>
         </li>
       </ul>
+      <!-- Behind your own files -->
+      <template v-if="!group.title && saved.length">
+        <h2
+          :key="`${group.title} saved`"
+          class="project-title"
+          title="Programs read and write these with std.files"
+        >
+          Saved by programs
+        </h2>
+        <ul :key="`${group.title} saved files`" class="project-files">
+          <li v-for="name in saved" :key="name" class="project-file">
+            <button
+              type="button"
+              class="project-name"
+              @click="$emit('show-saved', name)"
+            >
+              <v-icon size="11" class="project-icon">fa-file-alt</v-icon>
+              {{ name }}
+            </button>
+          </li>
+        </ul>
+      </template>
     </template>
   </nav>
 </template>
 
 <script>
-import { hasOlympus } from "@/editor/words.mjs";
+import { hasOlympus, pathOf } from "@/editor/words.mjs";
 
 /** Every file of the project. The page does what the events ask for. */
 export default {
   name: "FileList",
   props: {
     files: { type: Array, required: true }, // see files.js
-    activeId: { type: Number, required: true }
+    activeId: { type: Number, required: true },
+    saved: { type: Array, required: true } // names of files for std.files
   },
   computed: {
     groups() {
@@ -89,6 +112,7 @@ export default {
   },
   methods: {
     hasOlympus,
+    pathOf,
     icon({ code, isLibrary }) {
       if (isLibrary) return "fa-lock";
       return hasOlympus(code) ? "fa-play" : "fa-file";

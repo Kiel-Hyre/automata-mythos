@@ -327,7 +327,8 @@ function everythingIn(source, files) {
     );
     const start = alias ? `${alias}.` : "";
     const target = alias ? (found.aliases[alias] = empty()) : found.names;
-    if (alias && alias !== name) found.names[alias] = `short for ${pathOf(name)}`;
+    if (alias && alias !== name)
+      found.names[alias] = `short for ${pathOf(name)}`;
     for (const [word, kind] of Object.entries(names)) {
       target[word] = `${kind} in ${name}`;
     }

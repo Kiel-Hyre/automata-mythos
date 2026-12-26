@@ -90,7 +90,9 @@
         slot="first"
         :files="files"
         :active-id="activeId"
+        :saved="Object.keys(saved).sort()"
         @show="openFromList"
+        @show-saved="shown = $event"
         @rename="askName"
         @delete="remove"
         @new="askName(null)"
@@ -210,7 +212,7 @@
                 <span class="problem-text" v-text="problem.message" />
                 <span v-if="problem.line" class="position">
                   <template v-if="problem.file !== file.name"
-                    >{{ problem.file }}.myth,
+                    >{{ pathOf(problem.file) }},
                   </template>
                   Ln {{ problem.line }}, Col {{ problem.char_line }}
                 </span>
@@ -273,7 +275,7 @@
     <input
       ref="fileUpload"
       type="file"
-      accept=".myth"
+      accept=".myth,.txt,.csv,.json"
       multiple
       class="d-none"
       @change="uploadFiles"
@@ -318,6 +320,28 @@
             </v-btn>
           </v-card-actions>
         </v-form>
+      </v-card>
+    </v-dialog>
+    <v-dialog :value="Boolean(shown)" width="640" @input="shown = ''">
+      <v-card v-if="shown">
+        <v-card-title>{{ shown }}</v-card-title>
+        <v-card-text>
+          <pre
+            v-if="saved[shown]"
+            class="saved-text"
+            tabindex="0"
+            v-text="saved[shown]"
+          />
+          <p v-else class="empty">This file is empty.</p>
+        </v-card-text>
+        <v-card-actions>
+          <v-btn text class="text-none" @click="removeSaved">Delete</v-btn>
+          <v-spacer />
+          <v-btn text class="text-none" @click="downloadSaved">
+            Download
+          </v-btn>
+          <v-btn text class="text-none" @click="shown = ''">Close</v-btn>
+        </v-card-actions>
       </v-card>
     </v-dialog>
   </div>
@@ -451,6 +475,15 @@ main.panes {
 .scroll {
   height: 100%;
   overflow: auto;
+}
+.saved-text {
+  max-height: 50vh;
+  overflow: auto;
+  color: #ccc;
+  font-family: "Fira Mono", monospace;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .empty {
   padding: 14px 16px;

@@ -13,12 +13,7 @@ import {
   suggestWhileTyping,
   toAnnotation
 } from "@/editor";
-import {
-  hasOlympus,
-  mainFile,
-  pathOf,
-  summonedBy
-} from "@/editor/words.mjs";
+import { hasOlympus, mainFile, pathOf, summonedBy } from "@/editor/words.mjs";
 import {
   EXAMPLES,
   KEY,
@@ -37,7 +32,7 @@ const PROBLEMS = 1;
 const GUIDE = 4;
 
 const SAVED = "saved"; // files that programs made, by name
-const MAX_SAVED = 1000000; // characters, see LockedComputer in host.py
+const MAX_SAVED = 1000000; // characters, see Files in myth/page.mjs
 
 const DOCUMENTS = [
   { name: "tutorial", title: "First steps" },
@@ -488,12 +483,25 @@ export default {
       const code = from.get(name);
       // What it summons has to be there too
       for (const other of summonedBy(code)) {
-        const isThere = this.files.some(file => file.name === other);
-        if (!isThere && from.has(other)) this.openExample(other, from);
+        if (!from.has(other)) continue;
+        const own = this.files.find(file => file.name === other);
+        if (!own) this.openExample(other, from);
+        // It can be yours, or the one of an older version of this page
+        else if (own.code !== from.get(other) && !own.isLibrary) {
+          const path = pathOf(other);
+          const question =
+            `${pathOf(name)} needs the ${path} of the examples, but yours is ` +
+            "different. Replace yours?";
+          if (confirm(question)) this.replaceCode(own, from.get(other));
+        }
       }
       const open = this.files.find(file => file.code === code);
       if (open) this.show(open);
       else this.addFile(name, code, code);
+    },
+    replaceCode(file, code) {
+      file.code = code;
+      if (this.docs.has(file.id)) this.docs.get(file.id).setValue(code);
     },
     openGuide(document, section = "") {
       this.guide = { document, section };
@@ -526,7 +534,9 @@ export default {
     },
     remove(file) {
       const maybeLost =
-        `Delete ${pathOf(file.name)}? It can't be brought back, so download it ` +
+        `Delete ${pathOf(
+          file.name
+        )}? It can't be brought back, so download it ` +
         "first if you want to keep it.";
       if (!hasCopy(file) && !confirm(maybeLost)) return;
       if (this.openIds.length > 1) {
@@ -571,10 +581,16 @@ export default {
       }
     },
     /** Any other file is there for programs to read, with std.files. */
-    openText(name, text) {
+    openText(fileName, text) {
       if (text.includes("\0") || text.length > MAX_SAVED) {
-        return this.tell(`${name} is not a text file, or it is too big`);
+        return this.tell(`${fileName} is not a text file, or it is too big`);
       }
+      // A program can only have files with a plain name
+      const name =
+        fileName
+          .replace(/[^\p{L}\p{N}_ .()-]/gu, "_")
+          .replace(/^[^\p{L}\p{N}_]+/u, "")
+          .slice(-60) || "file.txt";
       const isNew = !(name in this.saved) || this.saved[name] === text;
       if (!isNew && !confirm(`There already is a ${name} here. Replace it?`)) {
         return;
@@ -638,18 +654,14 @@ export default {
     },
     /** This page is also open somewhere else and changed there: take it over. */
     takeOver({ key }) {
+      if (key === SAVED) this.saved = recall(SAVED, {});
       if (key !== KEY) return;
       const { files } = loadFiles();
       const old = this.files;
       this.files = files.map(file => {
         const same = old.find(({ name }) => name === file.name);
         if (!same) return file;
-        if (same.code !== file.code) {
-          same.code = file.code;
-          if (this.docs.has(same.id)) {
-            this.docs.get(same.id).setValue(file.code);
-          }
-        }
+        if (same.code !== file.code) this.replaceCode(same, file.code);
         return same;
       });
       const isThere = id => this.files.some(file => file.id === id);

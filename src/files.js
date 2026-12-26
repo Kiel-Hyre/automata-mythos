@@ -21,7 +21,9 @@ const read = context =>
 
 /** Maps from the name of a file to its text. */
 export const EXAMPLES = read(require.context("../examples", true, /\.myth$/));
-export const LIBRARY = read(require.context("../myth/library", true, /\.myth$/));
+export const LIBRARY = read(
+  require.context("../myth/library", true, /\.myth$/)
+);
 
 let lastId = 0;
 
