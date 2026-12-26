@@ -109,12 +109,12 @@ celerybeat.pid
 *.yml
 !development.yml
 !production.yml
+!.github/workflows/*.yml
 
 
 ### front
 node_modules
 /dist
-yarn.lock
 
 # local env files
 .env.local

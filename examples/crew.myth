@@ -1,0 +1,77 @@
+?? Part of odyssey.myth: the crew and what they can do.
+SUMMON "basics";
+
+PANDORA GOLD MAX_HP = 100;  ?? PANDORA: this can never change
+
+?? A CHEST is your own type. Its fields can have a value to start with.
+CHEST Weapon |<|
+  SONG name = "bare hands";
+  GOLD power = 10;
+|>|
+
+CHEST Sailor |<|
+  SONG name;
+  GOLD hp = MAX_HP;
+  FATE awake = BLESSED;
+  Weapon weapon;  ?? a CHEST in a CHEST
+  Sailor next = NONE;  ?? who is behind this one, nobody yet
+|>|
+
+?? Puts someone new in front of the line, and gives back who is first now.
+QUEST recruit(Sailor first, SONG name) REWARD Sailor |<|
+  Sailor sailor;
+  sailor.name = name;
+  sailor.next = first;
+  BESTOW sailor;
+|>|
+
+?? How many there are, counted by a QUEST that calls itself.
+QUEST count(Sailor first) REWARD GOLD |<|
+  TRIAL (first == NONE) |<|
+    BESTOW 0;
+  |>|
+  BESTOW 1 + count(first.next);
+|>|
+
+?? A REWARD can be a whole array. Here it has the hp of everyone.
+QUEST healths(Sailor first) REWARD GOLD[] |<|
+  GOLD hps[count(first)];
+  Sailor sailor = first;
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(hps) - 1) |<|
+    hps[i] = sailor.hp;
+    sailor = sailor.next;
+  |>|
+  BESTOW hps;
+|>|
+
+?? HYDRA compares one value with each HEAD. CHOP ends a HEAD.
+QUEST arm(Sailor sailor, SONG letter) |<|
+  HYDRA (letter) |<|
+    HEAD ("B"):
+      sailor.weapon.name = "a bow";
+      sailor.weapon.power = 35;
+      CHOP;
+    HEAD ("S"):
+      sailor.weapon.name = "a spear";
+      sailor.weapon.power = 25;
+      CHOP;
+    SLAIN:
+      ECHO("  Nobody has a \"" + letter + "\", so " + sailor.name + " goes without");
+  |>|
+|>|
+
+?? A CHEST is shared, not copied, so whoever calls this sees the change too.
+QUEST hurt(Sailor sailor, GOLD damage) |<|
+  sailor.hp = GREATEST(0, sailor.hp - damage);
+  TRIAL (sailor.hp == 0) |<|
+    sailor.awake = CURSED;
+  |>|
+|>|
+
+QUEST show(Sailor first) |<|
+  Sailor sailor = first;
+  PROPHECY (sailor != NONE) |<|
+    ECHO("  " + sailor.name + "\t" + sailor.hp + " hp, " + sailor.weapon.name);
+    sailor = sailor.next;
+  |>|
+|>|

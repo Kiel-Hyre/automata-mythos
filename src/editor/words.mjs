@@ -1,0 +1,375 @@
+// The words of Mythos, and the help that shows while someone is typing.
+// Everything here works on plain text, so it needs no page and no server.
+
+export const WORDS = {
+  AND: "both are BLESSED",
+  BESTOW: "give a value back from a QUEST",
+  BLESSED: "yes, or true",
+  CHEST: "your own type",
+  CHOP: "end of a HEAD",
+  CHRONO: "repeat while counting",
+  CURSED: "no, or false",
+  DAY: "step of a CHRONO",
+  ECHO: "show a line",
+  FATE: "BLESSED or CURSED",
+  FUTURE: "where a CHRONO ends",
+  GEMINI: "a full copy",
+  GOLD: "whole number",
+  HEAD: "one case of a HYDRA",
+  HERMES: "repeat for every item",
+  HYDRA: "choose between values",
+  IN: "what HERMES goes through",
+  NONE: "an empty CHEST",
+  NOT: "the opposite",
+  OFFER: "read an answer",
+  OLYMPUS: "where the program starts",
+  OR: "one of them is BLESSED",
+  PANDORA: "a value that never changes",
+  PAST: "where a CHRONO starts",
+  PROPHECY: "repeat while BLESSED",
+  QUEST: "a function",
+  RETRIAL: "else if",
+  REWARD: "type a QUEST gives back",
+  SILVER: "number with decimals",
+  SKIP: "go to the next round",
+  SLAIN: "when no HEAD fits",
+  SONG: "text",
+  STOP: "leave the loop",
+  SUMMON: "use another file",
+  TRIAL: "if",
+  VERDICT: "else"
+};
+
+// The part of basics.myth that is built into the compiler
+export const NATIVE = {
+  MEASURE: {
+    parameters: ["SONG or array"],
+    detail: "How many characters or items it has."
+  },
+  LEAST: {
+    parameters: ["number a", "number b"],
+    detail: "The smallest of two numbers."
+  },
+  GREATEST: {
+    parameters: ["number a", "number b"],
+    detail: "The biggest of two numbers."
+  },
+  ABSOLUTE: {
+    parameters: ["number"],
+    detail: "The number without its minus sign."
+  }
+};
+
+// What goes between the ( ) of each word that has them
+export const PARENTHESES = {
+  ECHO: ["what to show", "Leave it empty to show an empty line."],
+  OFFER: ["name of a variable", "The answer someone types goes in there."],
+  TRIAL: ["condition", "Runs the block when the condition is BLESSED."],
+  RETRIAL: ["condition", "Tried when everything above it was CURSED."],
+  PROPHECY: ["condition", "Repeats as long as the condition is BLESSED."],
+  HYDRA: ["value", "Each HEAD has a value to compare it with."],
+  HEAD: ["value", "Runs when HYDRA has this value. End it with CHOP."],
+  CHRONO: [
+    "GOLD i PAST start FUTURE end DAY step",
+    "Counts from start to end, both included. DAY is 1 when you leave it out."
+  ],
+  HERMES: ["type name IN list", "Goes through an array or a SONG."],
+  GOLD: ["SONG or number", "Changes it into a whole number."],
+  SILVER: ["SONG or number", "Changes it into a number with decimals."],
+  SONG: ["any value", "Changes it into text."],
+  FATE: ["SONG", "Changes the text BLESSED or CURSED into a FATE."],
+  GEMINI: ["CHEST or array", "Makes a full copy of it, with everything inside."]
+};
+
+const TYPES = ["GOLD", "SILVER", "SONG", "FATE"];
+const STRING_OR_COMMENT = /"(?:[^"\\\n]|\\.)*"?|\?\?.*/g;
+const CHEST = /\bCHEST\s+(\w+)\s*\|<\|([^|]*)(?:\|>\|)?/g;
+const SUMMON = /\bSUMMON\s+"([^"\n]*)"/g;
+const QUEST = /((?:^[ \t]*\?\?.*\n)*)[ \t]*\bQUEST\s+(\w+)\s*\(([^()]*)\)/gm;
+
+const all = (pattern, text) => [...text.matchAll(pattern)];
+
+/** An object without anything in it, so that a name can also be "constructor". */
+const empty = () => Object.create(null);
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
+/** Same length, but nothing in strings and comments looks like code. */
+const mask = source =>
+  source.replace(STRING_OR_COMMENT, match => " ".repeat(match.length));
+
+/** The names of the files that a program asks for. */
+export const summonedBy = source =>
+  all(SUMMON, source.replace(/\?\?.*/g, "")).map(([, name]) =>
+    name.replace(/\.myth$/, "")
+  );
+
+export const hasOlympus = source => /\bOLYMPUS\b/.test(mask(source));
+
+/**
+ * Which file does Run start with? The one in front, or when that one has no
+ * OLYMPUS a file that has one and uses it.
+ * @param {string} front the name of the file in front
+ * @param {Object<string, string>} files the text of all files by name
+ */
+export function mainFile(front, files) {
+  if (hasOlympus(files[front])) return front;
+  const uses = (name, seen = new Set()) =>
+    summonedBy(files[name]).some(other => {
+      if (other === front) return true;
+      if (!has(files, other) || seen.has(other)) return false;
+      return uses(other, seen.add(other));
+    });
+  const main = Object.keys(files).find(
+    name => hasOlympus(files[name]) && uses(name)
+  );
+  return main ?? front;
+}
+
+/** The names that a statement like GOLD a[2] = {1, 2}, b declares. */
+function declaredBy(statement, types) {
+  let flat = statement;
+  let before;
+  do {
+    before = flat;
+    flat = flat.replace(/\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}/g, "");
+  } while (flat !== before);
+  const [, type, names] =
+    flat.match(/^\s*(?:PANDORA\s+)?(\w+)\s+(\w[^]*)$/) || [];
+  if (!types.includes(type)) return [];
+  return names.split(",").flatMap(name => name.match(/\w+/) || []);
+}
+
+/** Every QUEST: {name: {parameters, detail}}. The comment above it is its detail. */
+function questsIn(source) {
+  const quests = empty();
+  const code = mask(source);
+  for (const { 0: match, 1: comment, 2: name, 3: inside, index } of all(
+    QUEST,
+    source
+  )) {
+    // Not one that is only mentioned in a comment
+    if (code.indexOf("QUEST", index) >= index + match.length) continue;
+    quests[name] = {
+      parameters: inside
+        .split(",")
+        .map(parameter => parameter.trim().replace(/\s+/g, " "))
+        .filter(Boolean),
+      detail: comment
+        .split("\n")
+        .map(line => line.replace(/^\s*\?\?\s*/, ""))
+        .join(" ")
+        .trim()
+    };
+  }
+  return quests;
+}
+
+/** What one file declares outside its OLYMPUS, or everything in it. */
+function declarationsIn(source, outsideOnly, knownTypes = []) {
+  let code = mask(source);
+  if (outsideOnly) code = code.split(/\bOLYMPUS\b/)[0];
+  const chests = all(CHEST, code);
+  const own = chests.map(([, name]) => name);
+  const types = [...TYPES, ...own, ...knownTypes];
+  const names = empty();
+  const fields = empty();
+
+  for (const [, chest, body] of chests) {
+    names[chest] = "CHEST";
+    for (const statement of body.split(";")) {
+      for (const name of declaredBy(statement, types)) {
+        fields[name] = fields[name]
+          ? `${fields[name]}, ${chest}`
+          : `in ${chest}`;
+      }
+    }
+  }
+
+  let rest = code.replace(CHEST, " ");
+  if (outsideOnly) {
+    // Leave out what is inside the blocks of each QUEST
+    let depth = 0;
+    rest = rest
+      .split(/(\|<\||\|>\|)/)
+      .filter(part => {
+        if (part === "|<|") depth += 1;
+        else if (part === "|>|") depth -= 1;
+        else return depth === 0;
+        return true;
+      })
+      .join("");
+  }
+  for (const statement of rest.split(/;|\|<\||\|>\||:/)) {
+    for (const name of declaredBy(statement, types)) names[name] = "variable";
+  }
+  if (!outsideOnly) {
+    // Parameters and the names of loops
+    const inside = new RegExp(`[(,]\\s*(?:${types.join("|")})\\s+(\\w+)`, "g");
+    for (const [, name] of all(inside, rest)) names[name] = "variable";
+  }
+  for (const [, name] of all(/\bQUEST\s+(\w+)/g, code)) names[name] = "QUEST";
+  return { names, fields, types: own };
+}
+
+/** Everything a program can use, with what it gets from other files. */
+function everythingIn(source, files) {
+  const found = {
+    names: empty(),
+    fields: empty(),
+    quests: empty(),
+    types: [...TYPES]
+  };
+  for (const name of new Set(summonedBy(source))) {
+    if (!has(files, name)) continue;
+    const { names, fields, types } = declarationsIn(files[name], true);
+    for (const [word, kind] of Object.entries(names)) {
+      found.names[word] = `${kind} in ${name}`;
+    }
+    Object.assign(found.fields, fields);
+    Object.assign(found.quests, questsIn(files[name]));
+    found.types.push(...types);
+    if (name === "basics") {
+      Object.assign(found.quests, NATIVE);
+      for (const word of Object.keys(NATIVE)) {
+        found.names[word] = "QUEST in basics";
+      }
+    }
+  }
+  const { names, fields, types } = declarationsIn(source, false, found.types);
+  for (const [word, kind] of Object.entries(names)) {
+    found.names[word] = `your ${kind}`;
+  }
+  Object.assign(found.fields, fields);
+  Object.assign(found.quests, questsIn(source));
+  found.types.push(...types);
+  return found;
+}
+
+/** Files that could be summoned as well: not a program, and not in a circle. */
+function notSummoned(source, files) {
+  const already = summonedBy(source);
+  // The file with the cursor isn't in files, so what needs it doesn't fit
+  const fits = (name, seen = []) =>
+    has(files, name) &&
+    !seen.includes(name) &&
+    summonedBy(files[name]).every(other => fits(other, [...seen, name]));
+  return Object.keys(files).filter(
+    name => !already.includes(name) && !hasOlympus(files[name]) && fits(name)
+  );
+}
+
+/** What is in those files. Picking one of these also writes the SUMMON. */
+function fromOtherFiles(typed, source, files, known) {
+  return notSummoned(source, files).flatMap(summon => {
+    const { names } = declarationsIn(files[summon], true);
+    if (summon === "basics") {
+      for (const word of Object.keys(NATIVE)) names[word] = "QUEST";
+    }
+    return Object.keys(names)
+      .filter(text => !(text in known))
+      .filter(text => text.toLowerCase().startsWith(typed.toLowerCase()))
+      .sort()
+      .map(text => ({ text, detail: `adds SUMMON "${summon}"`, summon }));
+  });
+}
+
+/** The line where one more SUMMON goes: below the others, or at the top. */
+export function lineForSummon(source) {
+  const lines = source.split(/\bOLYMPUS\b/)[0].split("\n");
+  return lines.map(line => /^\s*SUMMON\b/.test(line)).lastIndexOf(true) + 1;
+}
+
+/** The ones that start with what was typed, the same capitals first. */
+function startingWith(typed, words) {
+  const rank = ({ text }) => (text.startsWith(typed) ? 0 : 1);
+  const options = Object.entries(words)
+    .filter(([word]) => word.toLowerCase().startsWith(typed.toLowerCase()))
+    .map(([text, detail]) => ({ text, detail }))
+    .sort((a, b) => rank(a) - rank(b) || (a.text < b.text ? -1 : 1));
+  return options.length === 1 && options[0].text === typed ? [] : options;
+}
+
+/**
+ * What could the word at the cursor become?
+ * @param {string} before the program up to the cursor
+ * @param {string} after the rest of it
+ * @param {Object<string, string>} files the text of the other files by name
+ * @returns {{typed: string, options: {text: string, detail: string, summon?: string}[]}}
+ */
+export function suggest(before, after, files = {}) {
+  const line = before.slice(before.lastIndexOf("\n") + 1);
+  const [, file] = line.match(/^\s*SUMMON\s+"([^"]*)$/) || [];
+  if (file !== undefined) {
+    const names = Object.keys(files).map(name => [name, `${name}.myth`]);
+    return {
+      typed: file,
+      options: startingWith(file, Object.fromEntries(names))
+    };
+  }
+
+  const typed = before.match(/\w*$/)[0];
+  const nothing = { typed, options: [] };
+  const start = before.slice(0, before.length - typed.length);
+  if (/^\d/.test(typed) || inText(line)) return nothing;
+
+  // Leave out the word itself, it isn't finished yet
+  const source = `${start} ${after.replace(/^\w*/, "")}`;
+  const { names, fields, types } = everythingIn(source, files);
+  const code = mask(line.slice(0, line.length - typed.length)).trimEnd();
+  if (code.endsWith(".")) {
+    const isNumber = /(?:^|\W)\d+\.$/.test(code);
+    return isNumber ? nothing : { typed, options: startingWith(typed, fields) };
+  }
+  // Someone is making up a new name here
+  const isNew = new RegExp(`\\b(?:${types.join("|")}|CHEST|QUEST)$`).test(code);
+  if (isNew || !typed) return nothing;
+  const known = { ...names, ...WORDS };
+  return {
+    typed,
+    options: [
+      ...startingWith(typed, known),
+      ...fromOtherFiles(typed, source, files, known)
+    ]
+  };
+}
+
+/** Is the end of this line inside a string or a comment? */
+function inText(line) {
+  const last = all(STRING_OR_COMMENT, line).pop();
+  if (!last || last.index + last[0].length < line.length) return false;
+  return last[0].startsWith("??") || !/^"(?:[^"\\]|\\.)*"$/.test(last[0]);
+}
+
+/**
+ * Which ( is the cursor in, and what goes there?
+ * @returns {?{name: string, parameters: string[], active: number,
+ *   detail: string, start: number}} start is where the name begins
+ */
+export function parameterHelp(before, after, files = {}) {
+  const code = mask(before);
+  let depth = 0;
+  let active = 0;
+  let open = code.length - 1;
+  for (; open >= 0; open--) {
+    const character = code[open];
+    if (")]}".includes(character)) depth += 1;
+    else if ("([{".includes(character)) {
+      if (depth === 0) break;
+      depth -= 1;
+    } else if (character === "," && depth === 0) active += 1;
+    // Never past the end of the statement
+    else if (character === ";" || character === "|") return null;
+  }
+  if (open < 0 || code[open] !== "(") return null;
+  const [, spaceBefore, name] =
+    code.slice(0, open).match(/(QUEST\s+)?(\w+)\s*$/) || [];
+  if (!name || spaceBefore) return null;
+  const start = code.slice(0, open).lastIndexOf(name);
+
+  if (has(PARENTHESES, name)) {
+    const [parameter, detail] = PARENTHESES[name];
+    return { name, parameters: [parameter], active: 0, detail, start };
+  }
+  const { quests } = everythingIn(`${before} ${after}`, files);
+  return quests[name] ? { name, ...quests[name], active, start } : null;
+}

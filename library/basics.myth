@@ -1,0 +1,65 @@
+?? The QUESTs that most programs need. Bring them in with SUMMON "basics";
+??
+?? You don't need this file to turn one type into another. GOLD(x), SILVER(x),
+?? SONG(x) and FATE(x) always work: GOLD age = GOLD("42");
+??
+?? These four are part of this file too, but they are built into the compiler,
+?? because a QUEST can't take more than one type:
+??   MEASURE(x)       how many items an array has, or characters a SONG has
+??   LEAST(a, b)      the smallest of two GOLD or SILVER numbers
+??   GREATEST(a, b)   the biggest of the two
+??   ABSOLUTE(x)      the number without its minus sign
+
+?? The nearest whole number. Halves go away from 0.
+QUEST ROUND(SILVER number) REWARD GOLD |<|
+  TRIAL (number < 0) |<|
+    BESTOW GOLD(number - 0.5);
+  |>|
+  BESTOW GOLD(number + 0.5);
+|>|
+
+?? The square root.
+QUEST ROOT(SILVER number) REWARD SILVER |<|
+  BESTOW number ^ 0.5;
+|>|
+
+?? Everything in an array added up.
+QUEST TOTAL(GOLD numbers[]) REWARD GOLD |<|
+  GOLD sum;
+  HERMES (GOLD number IN numbers) |<|
+    sum += number;
+  |>|
+  BESTOW sum;
+|>|
+
+?? Where something is in an array, or -1 when it isn't there.
+QUEST FIND(GOLD numbers[], GOLD wanted) REWARD GOLD |<|
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(numbers) - 1) |<|
+    TRIAL (numbers[i] == wanted) |<|
+      BESTOW i;
+    |>|
+  |>|
+  BESTOW -1;
+|>|
+
+?? Puts an array in order, from small to big.
+QUEST SORT(GOLD numbers[]) |<|
+  CHRONO (GOLD i PAST 1 FUTURE MEASURE(numbers) - 1) |<|
+    GOLD number = numbers[i];
+    GOLD hole = i;
+    PROPHECY (hole > 0 AND numbers[hole - 1] > number) |<|
+      numbers[hole] = numbers[hole - 1];
+      hole -= 1;
+    |>|
+    numbers[hole] = number;
+  |>|
+|>|
+
+?? The same text a number of times.
+QUEST REPEAT(SONG text, GOLD times) REWARD SONG |<|
+  SONG result;
+  CHRONO (GOLD i PAST 1 FUTURE times) |<|
+    result += text;
+  |>|
+  BESTOW result;
+|>|

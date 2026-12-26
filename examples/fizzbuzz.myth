@@ -1,0 +1,14 @@
+?? CHRONO counts from PAST up to and including FUTURE.
+OLYMPUS |<|
+  CHRONO (GOLD i PAST 1 FUTURE 15) |<|
+    TRIAL (i % 15 == 0) |<|
+      ECHO("FizzBuzz");
+    |>| RETRIAL (i % 3 == 0) |<|
+      ECHO("Fizz");
+    |>| RETRIAL (i % 5 == 0) |<|
+      ECHO("Buzz");
+    |>| VERDICT |<|
+      ECHO(i);
+    |>|
+  |>|
+|>|

@@ -1,0 +1,27 @@
+?? A CHEST can point to another one of its kind. NONE marks the end.
+CHEST Stop |<|
+  SONG city;
+  Stop next = NONE;
+|>|
+
+QUEST addBefore(SONG city, Stop next) REWARD Stop |<|
+  Stop stop;
+  stop.city = city;
+  stop.next = next;
+  BESTOW stop;
+|>|
+
+OLYMPUS |<|
+  Stop route = NONE;
+  route = addBefore("Ithaca", route);
+  route = addBefore("Ogygia", route);
+  route = addBefore("Troy", route);
+
+  GOLD number = 1;
+  Stop here = route;
+  PROPHECY (here != NONE) |<|
+    ECHO(number + ". " + here.city);
+    here = here.next;
+    number += 1;
+  |>|
+|>|

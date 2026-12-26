@@ -1,112 +1,119 @@
-import { codemirror, CodeMirror } from "vue-codemirror";
+import { CodeMirror, codemirror } from "vue-codemirror";
 import { saveAs } from "file-saver";
 
-require("codemirror/addon/mode/simple.js");
+import FileList from "@/components/FileList.vue";
+import FileTabs from "@/components/FileTabs.vue";
+import SplitPanes from "@/components/SplitPanes.vue";
+import Terminal from "@/components/Terminal.vue";
+import {
+  helpAtCursor,
+  hideParameters,
+  showParameters,
+  showSuggestions,
+  suggestWhileTyping,
+  toAnnotation
+} from "@/editor";
+import { hasOlympus, mainFile, summonedBy } from "@/editor/words.mjs";
+import {
+  EXAMPLES,
+  KEY,
+  freeName,
+  hasCopy,
+  loadFiles,
+  storeFiles,
+  toFile
+} from "@/files";
+import { Program } from "@/runtime/program";
+import { recall, remember } from "@/storage";
 
-import "codemirror/lib/codemirror.css";
-import "codemirror/theme/mbo.css";
-import "codemirror/addon/display/fullscreen.css";
-import "codemirror/addon/scroll/simplescrollbars.css";
+// Tabs, in the order of Mythos.vue
+const TERMINAL = 0;
+const PROBLEMS = 1;
+const GUIDE = 4;
 
-import "codemirror/addon/edit/matchbrackets";
-import "codemirror/addon/lint/lint";
-import "codemirror/addon/edit/closebrackets";
-import "codemirror/addon/selection/active-line";
-import "codemirror/addon/display/fullscreen";
-import "codemirror/addon/search/searchcursor";
-import "codemirror/addon/search/search";
-import "codemirror/addon/scroll/simplescrollbars";
-import "codemirror/addon/display/placeholder";
-import "codemirror/addon/comment/comment";
+const DOCUMENTS = [
+  { name: "tutorial", title: "First steps" },
+  { name: "language", title: "The language" },
+  { name: "editor", title: "The editor" },
+  { name: "compiler", title: "The compiler" }
+];
 
-CodeMirror.defineSimpleMode("mythos", {
-  start: [
-    { regex: /"(?:[^\\]|\\.)*?(?:"|$)/, token: "string" },
-    { regex: /(QUEST)(\s+)([a-z\_0-9A-Z$][\w$]*)/, token: "variable-2" },
-    {
-      regex: /(?:AND|BESTOW|CHEST|CHOP|CHRONO|DAY|ECHO|FATE|FUTURE|GOLD|HEAD|HERMES|HYDRA|IN|NOT|OFFER|OLYMPUS|OR|PANDORA|PAST|PROPHECY|QUEST|RETRIAL|REWARD|SILVER|SKIP|SLAIN|SONG|STOP|TRIAL|VERDICT)\b/,
-      token: "keyword"
-    },
-    { regex: /BLESSED|CURSED|NONE/, token: "atom" },
-    {
-      regex: /[-]?(?:\d+\.?\d*)/i,
-      token: "number"
-    },
-    { regex: /\?\?.*/, token: "comment" },
-    { regex: /[-+\/*%^=<>!]+/, token: "operator" },
+const MAX_ERRORS = 10; // in the terminal, the Problems tab has them all
 
-    { regex: /[a-z\_0-9A-Z$]+[\w$]*/, token: "variable" }
-  ],
-  comment: [{ regex: /.*/, token: "comment" }],
-  meta: { dontIndentStates: ["comment"], lineComment: "??" }
-});
+/** What an empty file shows. */
+const startingHelp = name => `Write a program here:
+
+  OLYMPUS |<|
+    ECHO("Hello!");
+  |>|
+
+Or write QUESTs and CHESTs for your other files. Those get them
+with SUMMON "${name}"; at the top.`;
+
+/** How many files an example has, when there are more. */
+function countFiles(code) {
+  const own = name => (EXAMPLES.has(name) ? filesOf(EXAMPLES.get(name)) : []);
+  const filesOf = text =>
+    summonedBy(text).flatMap(name => [name, ...own(name)]);
+  const others = new Set(filesOf(code).filter(name => EXAMPLES.has(name)));
+  return others.size ? `${others.size + 1} files` : "";
+}
 
 export default {
   components: {
-    codemirror
+    codemirror,
+    FileList,
+    FileTabs,
+    Guide: () => import("@/components/Guide.vue"),
+    SplitPanes,
+    Terminal
   },
   data() {
-    const self = this;
     return {
-      toolbarItems: {
-        file: {
-          items: [
-            { name: "New myth", action: this.newCode },
-            {
-              name: "Open myth",
-              shortcut: "Ctrl + O",
-              action: this.open
-            },
-            { name: "Save", shortcut: "Ctrl + S", action: this.saveChanges },
-            { name: "Download", action: this.askFileName }
-          ]
-        },
-        edit: {
-          items: [
-            {
-              name: "Toggle Comment",
-              shortcut: "Ctrl + /",
-              action: this.toggleLineComment
-            }
-          ]
-        },
-        run: {
-          items: [{ name: "Run", shortcut: "Ctrl + R", action: this.execute }]
-        },
-        view: {
-          items: [
-            { name: "Fullscreen", shortcut: "F11", action: this.setFullScreen }
-          ]
-        }
-      },
-      code: localStorage.getItem("code") || "",
-      loading: false,
-      saved: false,
-      lexicalData: [],
-      lexicalTableHeaders: [
-        { text: "Ln", value: "lineno" },
-        { text: "Lexeme", value: "value" },
-        { text: "Token", value: "type" },
-        { text: "Description", value: "description" }
-      ],
-      analyzerTableHeaders: [
-        { text: "", value: "icon" },
-        { text: "Ln", value: "line" },
-        { text: "Col", value: "char_line" },
-        { text: "Code", value: "code" },
+      menus: [
         {
-          text: "Messages",
-          value: "message",
-          width: "80%",
-          align: "center"
+          name: "File",
+          items: [
+            { name: "New...", action: () => this.askName(null) },
+            { name: "Open...", shortcut: "Ctrl+O", action: this.open },
+            { name: "Rename...", action: () => this.askName(this.file) },
+            { name: "Download", action: this.download }
+          ]
+        },
+        {
+          name: "Examples",
+          // The others are only there to be summoned
+          items: [...EXAMPLES]
+            .filter(([, code]) => hasOlympus(code))
+            .map(([name, code]) => ({
+              name: name.replace(/_/g, " "),
+              shortcut: countFiles(code),
+              action: () => this.openExample(name)
+            }))
+        },
+        {
+          name: "Guide",
+          items: [
+            ["First steps", "tutorial"],
+            ["Use several files", "language", "summon-several-files"],
+            ["Copy a CHEST or array", "language", "gemini-a-full-copy"],
+            ["Convert values", "language", "from-one-type-to-another"],
+            ["Everything in the language", "language"],
+            ["The editor", "editor"],
+            ["How the compiler works", "compiler"]
+          ].map(([name, document, section]) => ({
+            name,
+            action: () => this.openGuide(document, section)
+          }))
         }
       ],
       cmOptions: {
-        tabSize: 2,
         theme: "mbo",
         mode: "mythos",
         lineNumbers: true,
-        line: true,
+        gutters: ["CodeMirror-lint-markers", "CodeMirror-linenumbers"],
+        lint: { getAnnotations: this.lint, async: true, delay: 400 },
+        otherFiles: () => this.otherFiles(),
         tabSize: 2,
         autofocus: true,
         lineWiseCopyCut: true,
@@ -117,232 +124,537 @@ export default {
         matchBrackets: true,
         styleActiveLine: true,
         scrollbarStyle: "overlay",
-        lint: true,
         dragDrop: false,
         extraKeys: {
-          "Ctrl-S": function() {
-            self.saveChanges();
-          },
-          "Ctrl-O": function() {
-            self.open();
-          },
-          "Ctrl-R": function() {
-            self.execute();
-          },
-          Tab: function(cm) {
-            cm.replaceSelection("  ", "end");
-          },
-          "Ctrl-/": function(cm) {
-            cm.execCommand("toggleComment");
-          },
-          F11: function(cm) {
-            console.log("m");
-            cm.setOption("fullScreen", !cm.getOption("fullScreen"));
-          },
-          Esc: function(cm) {
+          Tab: cm => cm.replaceSelection("  ", "end"),
+          "Ctrl-/": "toggleComment",
+          "Cmd-/": "toggleComment",
+          "Ctrl-Space": showSuggestions,
+          "Shift-Ctrl-Space": cm => showParameters(cm, true),
+          // Those of the page, see onKey. CodeMirror shouldn't use them too
+          "Ctrl-Enter": () => {},
+          "Cmd-Enter": () => {},
+          F11: cm => cm.setOption("fullScreen", !cm.getOption("fullScreen")),
+          Esc: cm => {
+            hideParameters(cm);
             cm.setOption("fullScreen", false);
           }
         }
       },
-      cmCursorPos: {
-        line: 1,
-        ch: 0
-      },
-      executedOnce: false,
+      ...loadFiles(), // files, openIds and activeId
+      cursor: { line: 1, column: 1 },
 
-      showLexical: localStorage.getItem("showLexical") === "true",
-      showDownload: false,
-      downloadFileName: "",
-      filename: localStorage.getItem("name") || "Untitled",
+      showFiles: recall("show-files", window.innerWidth > 800),
+      isBottom: recall("results", "right") === "bottom",
+      tab: TERMINAL,
+      status: "idle", // see Terminal.vue
+      lines: [],
       errors: [],
-      cacheCode: localStorage.getItem("code")
+      warnings: [],
+      tokens: [],
+      wat: "",
+      mainName: "", // the file that Run started with
+
+      formatting: false,
+      notice: "",
+      showNotice: false,
+      documents: DOCUMENTS,
+      guide: { document: "tutorial", section: "" },
+      isGuideOpened: false,
+      showNaming: false,
+      renamed: null,
+      newName: ""
     };
   },
   computed: {
-    errorCount() {
-      return this.errors.length;
+    editor() {
+      return this.$refs.codemirror.codemirror;
     },
-    filenameWithType() {
-      return `${this.filename}.myth`;
+    file() {
+      return this.files.find(({ id }) => id === this.activeId);
     },
-    hasChanges() {
-      return this.cacheCode !== this.code;
+    openFiles() {
+      return this.openIds.map(id => this.files.find(file => file.id === id));
+    },
+    code: {
+      get() {
+        return this.file.code;
+      },
+      set(code) {
+        this.file.code = code;
+      }
+    },
+    isNarrow() {
+      return this.$vuetify.breakpoint.width <= 800;
+    },
+    isStacked() {
+      return this.isBottom || this.isNarrow;
+    },
+    problems() {
+      return this.errors.concat(this.warnings);
+    },
+    compiling() {
+      return this.status === "compiling";
+    },
+    running() {
+      return this.status === "running" || this.status === "waiting";
+    },
+    nameProblem() {
+      const name = this.toName(this.newName);
+      if (!name) return "Type a name";
+      const same = this.files.find(file => file.name === name);
+      if (!same || same === this.renamed) return "";
+      return same.isLibrary
+        ? `${name}.myth is part of Mythos itself`
+        : `There already is a ${name}.myth`;
     }
   },
   methods: {
-    toggleLexical() {
-      this.showLexical = !this.showLexical;
-      localStorage.setItem("showLexical", this.showLexical);
-    },
-    toggleLineComment() {
-      this.$refs.codemirror.codemirror.execCommand("toggleComment");
-    },
-    resetTables() {
-      this.errors = [];
-      this.lexical = [];
-      this.executedOnce = false;
-      this.$refs.codemirror.codemirror.clearHistory();
-    },
-    newCode() {
-      const promptResponse = confirm(
-        "Are you sure you want to create new program?"
-      );
+    suggestWhileTyping,
+    hideParameters,
 
-      if (!promptResponse) return;
-      this.$refs.codemirror.codemirror.setValue("");
-      this.resetTables();
-      this.filename = "Untitled";
-      localStorage.setItem("name", this.filename);
-      this.cacheCode = "";
-      this.saveChanges(false);
+    /** The text of every file that can be summoned, by name. */
+    otherFiles() {
+      const others = this.files.filter(file => file !== this.file);
+      return Object.fromEntries(others.map(({ name, code }) => [name, code]));
     },
-    showErrorLine(line, ch) {
-      this.$refs.codemirror.codemirror.focus();
-      this.$refs.codemirror.codemirror.setCursor({
-        line: line - 1,
-        ch: ch - 1
-      });
-    },
-    highlight(cursor) {
-      const { ch, line } = cursor.getCursor();
-      this.cmCursorPos = Object.assign({}, this.cmCursorPos, {
-        ch,
-        line: line + 1
-      });
-    },
-    saveChanges(notif = true) {
-      localStorage.setItem("code", this.code);
-      this.cacheCode = this.code;
-      if (notif) this.saved = true;
-    },
-    download() {
-      const file = new File(
-        [this.code],
-        `${this.downloadFileName.trim() || "Untitled"}.myth`,
-        {
-          type: "text/plain;charset=utf-8"
-        }
+    /** Send a file to the server, to "execute", "check" or "format" it. */
+    async ask(action, file = this.file) {
+      const others = this.files.filter(
+        other => other !== file && !other.isLibrary
       );
-      saveAs(file);
-      this.saveChanges(false);
-      this.closeDownloadModal();
+      try {
+        const { data } = await this.axios.post(
+          `/api/lexxer/${action}/`,
+          {
+            raw_data: file.code,
+            name: file.name,
+            files: Object.fromEntries(
+              others.map(({ name, code }) => [name, code])
+            )
+          },
+          // A request that is refused still explains why in its errors
+          { validateStatus: status => status === 200 || status === 400 }
+        );
+        return data;
+      } catch (error) {
+        const message = `The compiler can't be reached (${error.message})`;
+        return {
+          errors: [{ code: "server", line: 0, char_line: 0, message }],
+          warnings: [],
+          data: null
+        };
+      }
     },
-    askFileName() {
-      this.downloadFileName = this.filename;
-      this.showDownload = true;
+
+    // Checking and formatting
+
+    /** CodeMirror calls this when someone stops typing. */
+    async lint(source, show, options, cm) {
+      const isEmpty = !source.trim();
+      const { file } = this;
+      const { errors, warnings } = isEmpty
+        ? { errors: [], warnings: [] }
+        : await this.ask("check");
+      // Too late, there is a newer check on its way
+      if (file !== this.file || cm.getValue() !== source) return;
+      this.errors = errors;
+      this.warnings = warnings;
+      show(
+        cm,
+        this.problems
+          .filter(({ line, file: name }) => line && name === file.name)
+          .map(problem => toAnnotation(cm, problem))
+      );
     },
-    closeDownloadModal() {
-      this.showDownload = false;
-      this.downloadFileName = this.filename;
+    async format() {
+      if (this.formatting) return;
+      const { file } = this;
+      if (file.isLibrary)
+        return this.tell(`${file.name}.myth can't be changed`);
+      const source = file.code;
+      this.formatting = true;
+      const { errors, data } = await this.ask("format");
+      this.formatting = false;
+      if (file !== this.file || file.code !== source) return;
+      if (errors.length) {
+        this.errors = errors;
+        this.warnings = [];
+        this.tab = PROBLEMS;
+        this.tell("Fix these first, then format");
+      } else if (data.formatted === source) {
+        this.tell("Already tidy");
+      } else {
+        this.replaceSpacing(data.formatted);
+        this.tell("Formatted");
+      }
+    },
+    /** Show the same program with other spacing, and the cursor in place. */
+    replaceSpacing(formatted) {
+      const cm = this.editor;
+      const { left, top } = cm.getScrollInfo();
+      const solid = text => text.replace(/\s/g, "").length;
+      let ahead = solid(cm.getRange({ line: 0, ch: 0 }, cm.getCursor()));
+      let index = 0;
+      for (; ahead > 0; index++) ahead -= solid(formatted[index]);
+      cm.operation(() => {
+        cm.setValue(formatted);
+        cm.setCursor(cm.posFromIndex(index), null, { scroll: false });
+        cm.scrollTo(left, top);
+      });
+    },
+
+    // Compiling and running
+
+    async execute() {
+      if (this.compiling) return;
+      this.stop();
+      this.clearResults();
+      this.status = "compiling";
+      this.tab = TERMINAL;
+      const main = this.fileToRun();
+      const name = `${main.name}.myth`;
+      this.mainName = main.name;
+      const { errors, warnings, data } = await this.ask("execute", main);
+
+      this.errors = errors;
+      this.warnings = warnings;
+      const steps = data ? data.steps : [];
+      this.lines = [
+        { kind: "note", text: `Compiling ${name}` },
+        ...steps.map(step => ({ kind: "step", ...step }))
+      ];
+      if (data) {
+        this.tokens = Object.freeze(data.lexical);
+        this.wat = data.wat || "";
+      }
+      if (errors.length) return this.showErrors(errors);
+
+      this.lines.push({ kind: "note", text: `Running ${name}` });
+
+      const wasm = Uint8Array.from(atob(data.wasm), char => char.charCodeAt(0));
+      this.program = new Program(wasm, {
+        onLines: lines => {
+          this.lines = this.lines.concat(Object.freeze(lines));
+        },
+        onResult: result =>
+          this.finish({ ...result, file: data.files[result.file] })
+      });
+      this.status = "running";
+      this.program.start();
+    },
+    fileToRun() {
+      const files = { ...this.otherFiles(), [this.file.name]: this.code };
+      const name = mainFile(this.file.name, files);
+      return this.files.find(file => file.name === name);
+    },
+    showErrors(errors) {
+      this.status = "failed";
+      const shown = errors.slice(0, MAX_ERRORS).map(error => ({
+        ...error,
+        kind: "error",
+        text: this.withLine(error)
+      }));
+      const more = errors.length - shown.length;
+      if (more) {
+        shown.push({ kind: "error", text: `And ${more} more, see Problems` });
+      }
+      this.lines = this.lines.concat(shown, {
+        kind: "note",
+        text: "Not run, because it didn't compile."
+      });
+    },
+    withLine({ file, line, message }) {
+      if (!line) return message;
+      const isMain = file === this.mainName;
+      return `${isMain ? "Line" : `${file}.myth, line`} ${line}: ${message}`;
+    },
+    finish({ type, message, file, line, char_line }) {
+      this.status = type;
+      if (type !== "failed") return;
+      const error = { code: "runtime", file, line, char_line, message };
+      this.errors = [error];
+      this.lines = this.lines.concat({
+        ...error,
+        kind: "error",
+        text: this.withLine(error)
+      });
+    },
+    answer(text) {
+      this.status = "running";
+      this.program.answer(text);
+    },
+    stop() {
+      if (this.program) this.program.stop();
+      if (this.running) this.status = "stopped";
+    },
+    clearResults() {
+      this.lines = [];
+      this.errors = [];
+      this.warnings = [];
+      this.tokens = [];
+      this.wat = "";
+    },
+
+    // Files
+
+    /** Put a file in front, in the editor and in the tabs. */
+    show(file) {
+      if (!this.docs.has(file.id)) {
+        this.docs.set(file.id, new CodeMirror.Doc(file.code, "mythos"));
+      }
+      if (!this.openIds.includes(file.id)) this.openIds.push(file.id);
+      this.activeId = file.id;
+      const cm = this.editor;
+      if (cm.getDoc() !== this.docs.get(file.id)) {
+        cm.closeHint();
+        hideParameters(cm);
+        cm.swapDoc(this.docs.get(file.id));
+        cm.setOption("readOnly", file.isLibrary);
+        cm.setOption("placeholder", startingHelp(file.name));
+        this.errors = [];
+        this.warnings = [];
+        cm.performLint();
+      }
+      cm.focus();
+      this.showCursor();
+    },
+    addFile(name, code, copy) {
+      const file = toFile(freeName(name, this.files), code, copy);
+      this.files.push(file);
+      this.show(file);
+    },
+    /** Open an example, or a program from another Map of name to text. */
+    openExample(name, from = EXAMPLES) {
+      const code = from.get(name);
+      // What it summons has to be there too
+      for (const other of summonedBy(code)) {
+        const isThere = this.files.some(file => file.name === other);
+        if (!isThere && from.has(other)) this.openExample(other, from);
+      }
+      const open = this.files.find(file => file.code === code);
+      if (open) this.show(open);
+      else this.addFile(name, code, code);
+    },
+    openGuide(document, section = "") {
+      this.guide = { document, section };
+      this.tab = GUIDE;
+      if (this.$refs.guide) this.$refs.guide.scroll();
+    },
+    openFromList(file) {
+      this.show(file);
+      // There it is in the way
+      if (this.isNarrow) this.showFiles = false;
+    },
+    /** Take away the tab, the file stays in the project. */
+    close(file) {
+      const index = this.openIds.indexOf(file.id);
+      this.openIds.splice(index, 1);
+      if (file === this.file) {
+        this.show(this.openFiles[index] || this.openFiles[index - 1]);
+      }
+    },
+    remove(file) {
+      const maybeLost =
+        `Delete ${file.name}.myth? It can't be brought back, so download it ` +
+        "first if you want to keep it.";
+      if (!hasCopy(file) && !confirm(maybeLost)) return;
+      if (this.openIds.length > 1) {
+        if (this.openIds.includes(file.id)) this.close(file);
+      } else if (file === this.file) {
+        const next = this.files.find(
+          other => other !== file && !other.isLibrary
+        );
+        if (next) this.show(next);
+        else this.addFile("Untitled");
+        this.close(file);
+      }
+      this.files.splice(this.files.indexOf(file), 1);
+      this.docs.delete(file.id);
     },
     open() {
       this.$refs.fileUpload.click();
     },
-    execute() {
-      this.loading = true;
-      this.lexicalData = [];
-      setTimeout(async () => {
-        const raw_data = this.code;
-        const splittedData = raw_data
-          .replaceAll("\n", " \n")
-          .split("\n")
-          .map(line => line.trim());
-        const lines = splittedData.indexOf(splittedData.find(Boolean));
-
-        const start_line = lines > 0 ? lines + 1 : 1;
-
-        const endpoint = `${process.env.VUE_APP_API}/api/lexxer/execute/`;
-
-        const response = await this.axios.post(endpoint, {
-          raw_data,
-          start_line
-        });
-
-        const { success, data = [], errors = [] } = response.data;
-
-        this.loading = false;
-
-        console.log(response.data);
-        //if (success) {
-          this.lexicalData = [...data["lexical"]];
-        //  this.errors = [];
-        //} else {
-        //  this.lexicalData = [];
-          this.errors = [...errors];
-        //}
-
-        if (!this.executedOnce) this.executedOnce = true;
-      }, 500);
+    async uploadFiles() {
+      const files = [...this.$refs.fileUpload.files];
+      // Forget the choice, so the same file can be opened again
+      this.$refs.fileUpload.value = "";
+      for (const file of files) {
+        if (!file.name.endsWith(".myth")) {
+          this.tell(`${file.name} is not a .myth file`);
+          continue;
+        }
+        const name = this.toName(file.name);
+        const text = await file.text();
+        const { code } = toFile("", text);
+        const open = this.files.find(other => other.name === name);
+        if (!open) {
+          this.addFile(name, text, text);
+          continue;
+        }
+        this.show(open);
+        if (open.isLibrary || open.code === code) continue;
+        if (confirm(`There already is a ${name}.myth here. Replace it?`)) {
+          this.editor.setValue(code);
+          open.copy = code;
+        }
+      }
     },
-    uploadFile() {
-      const files = this.$refs.fileUpload.files[0];
-      const splitFileName = files.name.split(".");
-      const name = splitFileName.slice(0, splitFileName.length - 1).join(".");
-      const type = splitFileName[splitFileName.length - 1];
+    download() {
+      const { file } = this;
+      const type = "text/plain;charset=utf-8";
+      saveAs(new File([file.code], `${file.name}.myth`, { type }));
+      file.copy = file.code;
+    },
+    /** What someone typed, without what can't be in the name of a file. */
+    toName(text) {
+      return text
+        .trim()
+        .replace(/\.myth$/, "")
+        .replace(/[~"#%&*:<>?/\\{|}]+/g, "")
+        .trim();
+    },
+    /** Ask for a new name for a file, or for the name of a new one. */
+    askName(file) {
+      if (file && file.isLibrary)
+        return this.tell(`${file.name}.myth can't be changed`);
+      this.renamed = file;
+      this.newName = file ? file.name : "";
+      this.showNaming = true;
+    },
+    nameFile() {
+      if (this.nameProblem) return;
+      const name = this.toName(this.newName);
+      this.showNaming = false;
+      if (this.renamed) {
+        this.renamed.name = name;
+        this.editor.performLint();
+      } else {
+        this.addFile(name);
+      }
+      // The dialog gives the focus back to the button that opened it
+      this.$nextTick(() => this.editor.focus());
+    },
+    store() {
+      clearTimeout(this.storing);
+      const isKept = storeFiles(this.files, this.openIds, this.activeId);
+      if (!isKept && !this.isWarned) {
+        this.isWarned = true;
+        this.tell("This browser can't keep your files. Download them");
+      }
+      return isKept;
+    },
+    saveChanges() {
+      if (this.store()) this.tell("Saved in this browser");
+    },
+    /** This page is also open somewhere else and changed there: take it over. */
+    takeOver({ key }) {
+      if (key !== KEY) return;
+      const { files } = loadFiles();
+      const old = this.files;
+      this.files = files.map(file => {
+        const same = old.find(({ name }) => name === file.name);
+        if (!same) return file;
+        if (same.code !== file.code) {
+          same.code = file.code;
+          if (this.docs.has(same.id)) {
+            this.docs.get(same.id).setValue(file.code);
+          }
+        }
+        return same;
+      });
+      const isThere = id => this.files.some(file => file.id === id);
+      this.openIds = this.openIds.filter(isThere);
+      if (!isThere(this.activeId)) {
+        this.show(
+          this.files.find(({ id }) => id === this.openIds[0]) || this.files[0]
+        );
+      }
+    },
+    toggleFiles() {
+      this.showFiles = !this.showFiles;
+      remember("show-files", this.showFiles);
+    },
+    moveResults() {
+      this.isBottom = !this.isBottom;
+      remember("results", this.isBottom ? "bottom" : "right");
+    },
 
-      if (type !== "myth") return;
+    // Moving around
 
-      this.filename = name;
-      localStorage.setItem("name", name);
-
-      const self = this;
-      const fr = new FileReader();
-      fr.onload = function() {
-        self.$refs.codemirror.codemirror.setValue(fr.result);
-        self.cacheCode = fr.result;
-        self.resetTables();
-        self.saveChanges(false);
+    tell(notice) {
+      this.notice = notice;
+      this.showNotice = true;
+    },
+    locate({ file: name, line, char_line }) {
+      if (!line) return;
+      const file = this.files.find(other => other.name === name);
+      if (!file) return; // renamed or deleted since then
+      this.show(file);
+      this.editor.setCursor({ line: line - 1, ch: char_line - 1 });
+    },
+    onCursor(cm) {
+      this.showCursor();
+      if (cm.hasFocus()) helpAtCursor(cm);
+    },
+    showCursor() {
+      const { line, ch } = this.editor.getCursor();
+      this.cursor = { line: line + 1, column: ch + 1 };
+    },
+    onKey(event) {
+      const { code, key, ctrlKey, metaKey, shiftKey, altKey } = event;
+      const actions = {
+        s: this.saveChanges,
+        o: this.open,
+        r: this.execute,
+        Enter: this.execute
       };
-      fr.readAsText(self.$refs.fileUpload.files[0]);
-    },
-    setFullScreen() {
-      this.$refs.codemirror.codemirror.setOption(
-        "fullScreen",
-        !this.$refs.codemirror.codemirror.getOption("fullScreen")
-      );
-      this.$refs.codemirror.codemirror.focus();
-    },
-    _keyListener(e) {
-      if (e.key === "s" && (e.ctrlKey || e.metaKey)) {
-        this.saveChanges();
-        e.preventDefault();
-      }
-      if (e.key === "o" && (e.ctrlKey || e.metaKey)) {
-        this.open();
-        e.preventDefault();
-      }
-      if (e.key === "r" && (e.ctrlKey || e.metaKey)) {
-        this.execute();
-        e.preventDefault();
-      }
+      const action =
+        ctrlKey || metaKey
+          ? !shiftKey && !altKey && actions[key]
+          : shiftKey && altKey && code === "KeyF" && this.format;
+      if (!action) return;
+      event.preventDefault();
+      action();
     }
   },
   watch: {
-    downloadFileName(val) {
-      const patt = new RegExp(/[~"#%&*:<>?/\\{|}]+/g);
-      const res = patt.test(val);
-      this.$nextTick(() => {
-        if (res)
-          this.downloadFileName = this.downloadFileName.substring(
-            0,
-            val.length - 1
-          );
-      });
+    // The number behind Problems makes that tab wider, so move its line along
+    "problems.length"() {
+      this.$nextTick(() => this.$refs.tabs.callSlider());
+    },
+    files: {
+      deep: true,
+      handler() {
+        clearTimeout(this.storing);
+        this.storing = setTimeout(this.store, 300);
+      }
+    },
+    openIds: "store",
+    activeId: "store",
+    tab(tab) {
+      // A hidden terminal can't scroll
+      if (tab === TERMINAL) this.$refs.terminal.showEnd();
+      if (tab === GUIDE) this.isGuideOpened = true;
+    },
+    isStacked() {
+      this.$refs.terminal.showEnd();
     }
   },
-  filters: {
-    truncate: function(value) {
-      const [name, type] = value.split(".");
-      if (name.length <= 24) return value;
-
-      return `${name.substring(0, 24)}....${type}`;
-    }
+  created() {
+    // A CodeMirror document for each file, with its own cursor and undo
+    this.docs = new Map();
   },
   mounted() {
-    window.addEventListener("keydown", this._keyListener);
-    this.$refs.codemirror.codemirror.clearHistory();
+    window.addEventListener("keydown", this.onKey);
+    window.addEventListener("pagehide", this.store);
+    window.addEventListener("storage", this.takeOver);
+    this.show(this.file);
   },
   beforeDestroy() {
-    window.removeEventListener("keydown", this._keyListener);
+    window.removeEventListener("keydown", this.onKey);
+    window.removeEventListener("pagehide", this.store);
+    window.removeEventListener("storage", this.takeOver);
+    this.stop();
   }
 };

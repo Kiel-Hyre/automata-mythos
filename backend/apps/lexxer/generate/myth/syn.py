@@ -1,49 +1,137 @@
-from django.conf import settings
-from django.forms import ValidationError
+"""
+Parser: turns tokens into a syntax tree (see nodes.py).
+
+Every ``p_`` method holds one grammar rule in its docstring. PLY reads those
+docstrings and builds the LALR(1) parsing table from them.
+"""
+import re
+from collections import deque
+
 from backend.apps.lexxer.generate.ply import yacc
-from .lex import (
-    RESERVED_WORDS_LIST,
-    MythLexer
-)
 
-DEBUG = settings.DEBUG
+from . import nodes as n
+from .errors import SYNTAX, MythError
+from .lex import ESCAPES, RESERVED_WORDS_LIST, MythLexer
 
-class SyntaxValidationError(ValidationError):
-    def __init__(self, message, code='syntax', params=None, line=0, char_line=0):
-        super().__init__(message, code, params)
-        self.line = line
-        self.char_line = char_line
+# Punctuation the parser can add by itself to keep going after an error, so
+# one forgotten semicolon doesn't hide the mistakes that come after it.
+REPAIRS = {
+    'SEMICOLON': ';',
+    'CLPAR': ')',
+    'CLBRACK': ']',
+    'CLCURL': '}',
+    'COLON': ':',
+}
+
+TIPS = {
+    'RETRIAL': 'RETRIAL must come right after a TRIAL or RETRIAL block',
+    'VERDICT': 'VERDICT must come right after a TRIAL or RETRIAL block',
+    'HEAD': 'HEAD can only be used inside a HYDRA block, before SLAIN',
+    'SLAIN': 'SLAIN can only be used once, at the end of a HYDRA block',
+    'QUEST': 'A QUEST must be written before OLYMPUS, outside any other block',
+    'CHEST': 'A CHEST must be written before OLYMPUS, outside any other block',
+    'SUMMON': 'SUMMON must be written before OLYMPUS, outside any other block',
+}
+
 
 class MythSyntax:
-    lexer = MythLexer
     tokens = MythLexer.tokens
     start = 'program'
 
+    # Loosest first. A line lower down binds tighter.
+    precedence = (
+        ('left', 'OR_OP'),
+        ('left', 'AND_OP'),
+        ('right', 'NOT_OP'),
+        ('left', 'EQ_OP', 'NE_OP', 'GT_OP', 'GTE_OP', 'LT_OP', 'LTE_OP'),
+        ('left', 'PLUS_OP', 'MINUS_OP'),
+        ('left', 'PRODUCT_OP', 'DIV_OP', 'MOD_OP'),
+        ('right', 'UMINUS'),
+        ('right', 'POW_OP'),
+    )
+
+    # Program
+
     def p_program(self, p):
-        '''program : global OLYMPUS OPCOLUMN body CLCOLUMN excess'''
+        '''program : globals OLYMPUS block
+                   | globals'''
+        groups = {n.Summon: [], n.Chest: [], n.Quest: [], n.Var: []}
+        for item in p[1]:
+            groups[type(item)].append(item)
+        place, body = (self.at(p, 2), p[3]) if len(p) == 4 else ((1, 1), None)
+        p[0] = n.Program(*place, *groups.values(), body)
 
-    def p_excess(self, p):
-        '''excess : empty'''
-
-    def p_program_olympus_error(self, p):
-        '''program : global error OPCOLUMN body CLCOLUMN excess'''
-        self.append_error('OLYMPUS keyword is missing',
-            line=p.lineno(2),
-            char_line=p[2].char_line)
-
-    def p_program_excess_error(self, p):
-        '''program : global OLYMPUS OPCOLUMN body CLCOLUMN error'''
-        self.append_error('Unwanted characters after OLYMPUS block',
-            line=p.lineno(6), char_line=self.lexer.find_column_lex(p.lexpos(6)))
+    def p_globals(self, p):
+        '''globals : globals global
+                   | empty'''
+        p[0] = p[1] + p[2] if len(p) == 3 else []
 
     def p_global(self, p):
-        '''global : pandora global
-                  | chest global
-                  | quest global
-                  | declaration global
-                  | SEMICOLON global
-                  | empty'''
+        '''global : chest
+                  | quest'''
+        p[0] = [p[1]]
 
+    def p_global_vars(self, p):
+        '''global : declaration
+                  | pandora'''
+        p[0] = p[1].vars
+
+    def p_global_summon(self, p):
+        '''global : SUMMON TEXT SEMICOLON'''
+        p[0] = [n.Summon(*self.at(p, 2), file_name(p[2]))]
+
+    def p_global_empty(self, p):
+        '''global : SEMICOLON'''
+        p[0] = []
+
+    def p_block(self, p):
+        '''block : OPCOLUMN statements CLCOLUMN'''
+        p[0] = p[2]
+
+    # CHEST and QUEST
+
+    def p_chest(self, p):
+        '''chest : CHEST ID OPCOLUMN members CLCOLUMN'''
+        p[0] = n.Chest(*self.at(p, 2), p[2], p[4])
+
+    def p_members(self, p):
+        '''members : members declaration
+                   | members pandora
+                   | members SEMICOLON
+                   | empty'''
+        p[0] = p[1] or []
+        if len(p) == 3 and p[2] != ';':
+            p[0] = p[0] + p[2].vars
+
+    def p_quest(self, p):
+        '''quest : QUEST ID OPPAR parameters CLPAR reward block'''
+        p[0] = n.Quest(*self.at(p, 2), p[2], p[4], *p[6], p[7])
+
+    def p_parameters(self, p):
+        '''parameters : parameterList
+                      | empty'''
+        p[0] = p[1] or []
+
+    def p_parameterList(self, p):
+        '''parameterList : parameterList COMMA parameter
+                         | parameter'''
+        p[0] = p[1] + [p[3]] if len(p) == 4 else [p[1]]
+
+    def p_parameter(self, p):
+        '''parameter : dataType ID emptyDims'''
+        p[0] = n.Param(*self.at(p, 2), p[1], p[2], p[3])
+
+    def p_emptyDims(self, p):
+        '''emptyDims : emptyDims OPBRACK CLBRACK
+                     | empty'''
+        p[0] = p[1] + 1 if len(p) == 4 else 0
+
+    def p_reward(self, p):
+        '''reward : REWARD dataType emptyDims
+                  | empty'''
+        p[0] = (p[2], p[3]) if len(p) == 4 else (None, 0)
+
+    # Declarations
 
     def p_dataType(self, p):
         '''dataType : SONG
@@ -51,133 +139,98 @@ class MythSyntax:
                     | SILVER
                     | FATE
                     | ID'''
+        p[0] = n.TypeName(*self.at(p, 1), p[1])
 
-    def p_id(self, p):
-        '''id : ID arrayChestQuestOption'''
-
-
-    def p_arrayChestQuestOption(self, p):
-        '''arrayChestQuestOption : arrayIndex chestArray
-                                 | OPPAR questParamCall CLPAR'''
-
-    def p_extraId(self, p):
-        '''extraId : COMMA ID init extraId
-                   | empty'''
-
-    def p_body(self, p):
-        '''body : statement
-                | empty'''
+    def p_pandora(self, p):
+        '''pandora : PANDORA declaration'''
+        for var in p[2].vars:
+            var.constant = True
+        p[0] = p[2]
 
     def p_declaration(self, p):
-        '''declaration : SONG ID init extraId SEMICOLON
-                       | GOLD ID init extraId SEMICOLON
-                       | FATE ID init extraId SEMICOLON
-                       | SILVER ID init extraId SEMICOLON
-                       | ID ID init extraId SEMICOLON'''
+        '''declaration : dataType variables SEMICOLON'''
+        for var in p[2]:
+            var.type_name = p[1]
+        p[0] = n.Declare(p[1].line, p[1].char_line, p[2])
 
-    # brute due to ID ID ambiguity, it detects the 2nd ID as 1st ID
-    # others dont need because once 1st ID it tries the RW
-    # note maybe bugging the statement
-    def p_declaration_ID_error(self, p):
-        '''declaration : ID error init extraId SEMICOLON'''
-        self.append_error(
-            'Improper declaration : Specify a type',
-            line=p.lineno(2),
-            char_line=self.lexer.find_column_lex(p.lexpos(2)-1))
+    def p_variables(self, p):
+        '''variables : variables COMMA variable
+                     | variable'''
+        p[0] = p[1] + [p[3]] if len(p) == 4 else [p[1]]
 
-    def p_declaration_SEMICOLON(self, p):
-        '''declaration : SONG ID init extraId error
-                       | GOLD ID init extraId error
-                       | FATE ID init extraId error
-                       | SILVER ID init extraId error
-                       | ID ID init extraId error'''
-        self.append_error('Declaration missing terminator(;)',
-            line=p.lineno(5),
-            char_line=self.lexer.find_column_lex(p.lexpos(5)))
+    def p_variable(self, p):
+        '''variable : ID
+                    | ID ASSIGN expression'''
+        p[0] = n.Var(*self.at(p, 1), p[1], [], p[3] if len(p) == 4 else None)
 
-    def p_init(self, p):
-        '''init : ASSIGN valueExpression
-                | OPBRACK valueExpression CLBRACK arrayIndex arrayContinue
-                | empty'''
+    def p_variable_array(self, p):
+        '''variable : ID dims
+                    | ID dims ASSIGN arrayLiteral'''
+        p[0] = n.Var(*self.at(p, 1), p[1], p[2], p[4] if len(p) == 5 else None)
 
+    def p_variable_array_auto(self, p):
+        '''variable : ID OPBRACK CLBRACK ASSIGN arrayLiteral
+                    | ID OPBRACK CLBRACK dims ASSIGN arrayLiteral
+                    | ID OPBRACK CLBRACK ASSIGN expression
+                    | ID OPBRACK CLBRACK brackets ASSIGN expression'''
+        p[0] = n.Var(*self.at(p, 1), p[1],
+            [None] + (p[4] if len(p) == 7 else []), p[len(p) - 1])
 
-    # questCall
-    def p_value(self, p):
-        '''value : TEXT
-                 | NUM
-                 | BOOL
-                 | NONE
-                 | id'''
+    def p_brackets(self, p):
+        '''brackets : brackets OPBRACK CLBRACK
+                    | OPBRACK CLBRACK'''
+        p[0] = p[1] + [None] if len(p) == 4 else [None]
 
-    def p_parameter(self, p):
-        '''parameter : dataType ID arrayInit parameterContinue
-                     | empty'''
+    def p_dims(self, p):
+        '''dims : dims OPBRACK expression CLBRACK
+                | OPBRACK expression CLBRACK'''
+        p[0] = p[1] + [p[3]] if len(p) == 5 else [p[2]]
 
-    def p_parameterContinue(self, p):
-        '''parameterContinue : COMMA parameter
-                             | empty'''
+    def p_arrayLiteral(self, p):
+        '''arrayLiteral : OPCURL arrayItems CLCURL
+                        | OPCURL CLCURL'''
+        p[0] = n.ArrayLit(*self.at(p, 1), p[2] if len(p) == 4 else [])
 
-    # Array
+    def p_arrayItems(self, p):
+        '''arrayItems : arrayItems COMMA arrayItem
+                      | arrayItem'''
+        p[0] = p[1] + [p[3]] if len(p) == 4 else [p[1]]
 
-    def p_arrayIndex(self, p):
-        '''arrayIndex : OPBRACK valueExpression CLBRACK arrayIndex
+    def p_arrayItem(self, p):
+        '''arrayItem : expression
+                     | arrayLiteral'''
+        p[0] = p[1]
+
+    # Statements
+
+    def p_statements(self, p):
+        '''statements : statements statement
                       | empty'''
+        p[0] = p[1] or []
+        if len(p) == 3 and p[2] is not None:
+            p[0].append(p[2])
 
-    def p_arrayContinue(self, p):
-        '''arrayContinue : ASSIGN OPCURL arrayValue CLCURL
-                         | empty'''
+    def p_statement(self, p):
+        '''statement : declaration
+                     | pandora
+                     | trial
+                     | hydra
+                     | chrono
+                     | hermes
+                     | prophecy'''
+        p[0] = p[1]
 
-    def p_arrayInit(self, p):
-        '''arrayInit : OPBRACK CLBRACK arrayInit
-                     | empty'''
+    def p_statement_empty(self, p):
+        '''statement : SEMICOLON'''
+        p[0] = None
 
-    def p_arrayValue(self, p):
-        '''arrayValue : OPCURL valueExpression extraArrayValue CLCURL extraMemoryArrayValue
-                      | valueExpression extraArrayValue
-                      | empty'''
+    def p_statement_expression(self, p):
+        '''statement : expression SEMICOLON'''
+        p[0] = n.ExprStatement(p[1].line, p[1].char_line, p[1])
 
-    def p_extraArrayValue(self, p):
-        '''extraArrayValue : COMMA valueExpression extraArrayValue
-                           | empty'''
-
-    def p_extraMemoryArrayValue(self, p):
-        '''extraMemoryArrayValue : COMMA OPCURL valueExpression extraArrayValue CLCURL extraMemoryArrayValue
-                                 | empty'''
-
-    # Array
-
-    # Expression
-
-    def p_expression(self, p):
-        '''expression : arithmeticExpression
-                      | relationalExpression
-                      | logicalExpression
-                      | empty'''
-
-    # ambiguity
-    def p_valueExpression(self, p):
-        '''valueExpression : OPPAR valueExpression CLPAR expression
-                           | unaryOP valueExpression
-                           | unaryOP value expression
-                           | value expression'''
-
-
-    def p_assignExpression(self, p):
-        '''assignExpression : id assignOP valueExpression SEMICOLON'''
-
-    def p_assignExpression_semicolon_error(self, p):
-        '''assignExpression : id assignOP valueExpression error'''
-        self.append_error('Missing terminator(;)',
-            line=p.lineno(4),
-            char_line=self.lexer.find_column_lex(p.lexpos(4))
-        )
-
-    def p_assignExpression_valueExpression_error(self, p):
-        '''assignExpression : id assignOP error SEMICOLON'''
-        self.append_error('No value to assigned to',
-            line=p.lineno(3),
-            char_line=self.lexer.find_column_lex(p.lexpos(3))
-        )
+    def p_statement_assign(self, p):
+        '''statement : place assignOP expression SEMICOLON'''
+        p[0] = n.Assign(*p[2][1], p[1], p[2][0], p[3])
 
     def p_assignOP(self, p):
         '''assignOP : ASSIGN
@@ -187,380 +240,299 @@ class MythSyntax:
                     | DIV_ASSIGN
                     | MOD_ASSIGN
                     | POW_ASSIGN'''
-
-    def p_arithmeticExpression(self, p):
-        '''arithmeticExpression : arithmeticOP valueExpression'''
-
-    def p_arithmeticExpression_valueExpression_error(self, p):
-        '''arithmeticExpression : arithmeticOP error'''
-        self.append_error('Missing value in expression', line=p.lineno(2),
-            char_line=self.lexer.find_column_lex(p.lexpos(2)))
-
-    def p_arithmeticOP(self, p):
-        '''arithmeticOP : PLUS_OP
-                        | MINUS_OP
-                        | PRODUCT_OP
-                        | DIV_OP
-                        | MOD_OP
-                        | POW_OP'''
-
-    def p_logicalExpression(self, p):
-        '''logicalExpression : logicalOP valueExpression'''
-
-    def p_logicalExpression_valueExpression_error(self, p):
-        '''logicalExpression : logicalOP error'''
-        self.append_error('Missing value in expression', line=p.lineno(2),
-            char_line=self.lexer.find_column_lex(p.lexpos(2)))
-
-    def p_logicalOP(self, p):
-        '''logicalOP : AND_OP
-                     | OR_OP'''
-
-    def p_relationalExpression(self, p):
-        '''relationalExpression : relationalOP valueExpression'''
-
-    def p_relationalExpression_valueExpression_error(self, p):
-        '''relationalExpression : relationalOP error'''
-        self.append_error('Missing value in expression', line=p.lineno(2),
-            char_line=self.lexer.find_column_lex(p.lexpos(2)))
-
-    def p_relationalOP(self, p):
-        '''relationalOP : EQ_OP
-                        | GT_OP
-                        | GTE_OP
-                        | LT_OP
-                        | LTE_OP
-                        | NE_OP'''
-
-    def p_unaryOP(self, p):
-        '''unaryOP : NOT_OP unaryOP
-                   | MINUS_OP unaryOP
-                   | empty'''
-
-    # Expression
-
-    # Chest
-
-    def p_chest(self, p):
-        '''chest : CHEST ID OPCOLUMN chestBody CLCOLUMN'''
-
-    def p_idWithoutQuest(self, p):
-        '''idWithoutQuest : ID arrayIndex chestArray'''
-
-    def p_chestArray(self, p):
-        '''chestArray : DOT idWithoutQuest chestArray
-                      | empty'''
-
-    def p_chestBody(self, p):
-        '''chestBody : semiColonLoop
-                     | pandora chestBody
-                     | declaration chestBody
-                     | empty'''
-
-    # Chest
-
-    # Reserved Words
-
-    def p_semiColonLoop(self, p):
-        '''semiColonLoop : SEMICOLON semiColonLoop
-                         | empty'''
-
-    def p_pandora(self, p):
-        '''pandora : PANDORA declaration'''
-
-    def p_slain(self, p):
-        '''slain : SLAIN COLON statement
-                 | empty'''
-
-    def p_breaker(self, p):
-        '''breaker : SKIP SEMICOLON
-                   | STOP SEMICOLON
-                   | empty'''
-
-    def p_chrono(self, p):
-        '''chrono : CHRONO OPPAR loopValueContainer past future day CLPAR OPCOLUMN loopBody CLCOLUMN'''
-
-    def p_past(self, p):
-        '''past : PAST valueExpression'''
-
-    def p_future(self, p):
-        '''future : FUTURE valueExpression'''
-
-    def p_day(self, p):
-        '''day : DAY valueExpression
-               | empty'''
-
-    def p_hermes(self, p):
-        '''hermes : HERMES OPPAR loopValueContainer IN value CLPAR OPCOLUMN loopBody CLCOLUMN'''
-
-    def p_prophecy(self, p):
-        '''prophecy : PROPHECY OPPAR valueExpression CLPAR OPCOLUMN loopBody CLCOLUMN'''
-
-    def p_head(self, p):
-        '''head : HEAD OPPAR valueExpression CLPAR COLON statement chop head
-                | empty'''
-
-
-    def p_chop(self, p):
-        '''chop : CHOP SEMICOLON
-                | empty'''
-
-
-    # Reserved Words
-
-    # QUEST
-
-    def p_quest(self, p):
-        '''quest : QUEST ID OPPAR parameter CLPAR questReturn OPCOLUMN questStatement CLCOLUMN'''
-
-    def p_questReturn(self, p):
-        '''questReturn : REWARD dataType
-                       | empty'''
-
-    def p_questParamCall(self, p):
-        '''questParamCall : valueExpression questCallContinue
-                          | empty'''
-
-    def p_questCallContinue(self, p):
-        '''questCallContinue : COMMA questParamCall
-                             | empty'''
-
-    def p_questStatement(self, p):
-        '''questStatement : BESTOW valueExpression SEMICOLON questStatement
-                          | questTrial questStatement
-                          | questIterationStatement questStatement
-                          | questHydra questStatement
-                          | singleStatement questStatement
-                          | empty'''
-
-    def p_questIterationStatement(self, p):
-        '''questIterationStatement : questChrono
-                                   | questProphecy
-                                   | questHermes'''
-
-    def p_questTrial(self, p):
-        '''questTrial : TRIAL OPPAR valueExpression CLPAR OPCOLUMN questStatement CLCOLUMN questNextTrial questEndTrial'''
-
-    def p_questNextTrial(self, p):
-        '''questNextTrial : RETRIAL OPPAR valueExpression CLPAR OPCOLUMN questStatement CLCOLUMN questNextTrial
-                          | empty'''
-
-    def p_questEndTrial(self, p):
-        '''questEndTrial : VERDICT OPCOLUMN questStatement CLCOLUMN
-                         | empty'''
-
-    def p_questHydra(self, p):
-        '''questHydra : HYDRA OPPAR id CLPAR OPCOLUMN questCases CLCOLUMN'''
-
-    def p_questCases(self, p):
-        '''questCases : semiColonLoop questHead questSlain semiColonLoop
-                      | empty'''
-
-    def p_questHead(self, p):
-        '''questHead : HEAD OPPAR valueExpression CLPAR COLON questStatement chop questHead
-                     | empty'''
-
-    def p_questSlain(self, p):
-        '''questSlain : SLAIN COLON questStatement
-                      | empty'''
-
-    def p_questChrono(self, p):
-        '''questChrono : CHRONO OPPAR loopValueContainer past future day CLPAR OPCOLUMN questLoopBody CLCOLUMN'''
-
-    def p_loopValueContainer(self, p):
-        '''loopValueContainer : dataType ID
-                              | id'''
-
-    def p_questLoopBody(self, p):
-        '''questLoopBody : questLoopStatement breaker questLoopBody
-                         | empty'''
-
-    def p_questProphecy(self, p):
-        '''questProphecy : PROPHECY OPPAR valueExpression CLPAR OPCOLUMN questLoopBody CLCOLUMN'''
-
-    def p_questHermes(self, p):
-        '''questHermes : HERMES OPPAR loopValueContainer IN value CLPAR OPCOLUMN questLoopBody CLCOLUMN'''
-
-    def p_questForTrial(self, p):
-        '''questForTrial : TRIAL OPPAR valueExpression CLPAR OPCOLUMN questLoopBody CLCOLUMN questForNextTrial questForEndTrial'''
-
-    def p_questForNextTrial(self, p):
-        '''questForNextTrial : RETRIAL OPPAR valueExpression CLPAR OPCOLUMN questLoopBody CLCOLUMN questForNextTrial
-                             | empty'''
-
-    def p_questForEndTrial(self, p):
-        '''questForEndTrial : VERDICT OPCOLUMN questLoopBody CLCOLUMN
-                            | empty'''
-
-    def p_questForHydra(self, p):
-        '''questForHydra : HYDRA OPPAR id CLPAR OPCOLUMN questForCases CLCOLUMN'''
-
-    def p_questForCases(self, p):
-        '''questForCases : semiColonLoop questForHead questForSlain semiColonLoop
-                         | empty'''
-
-    def p_questForHead(self, p):
-        '''questForHead : HEAD OPPAR valueExpression CLPAR COLON questLoopBody chop questForHead
-                        | empty'''
-
-    def p_questForSlain(self, p):
-        '''questForSlain : SLAIN COLON questLoopBody
-                         | empty'''
-
-    def p_questLoopStatement(self, p):
-        '''questLoopStatement : singleStatement
-                              | questForTrial
-                              | questForHydra
-                              | questIterationStatement
-                              | BESTOW valueExpression SEMICOLON
-                              | empty'''
-
-    # QUEST
-
-    # Statement
-
-    def p_statement(self, p):
-        '''statement : conditionalStatement body
-                     | iterationStatement body
-                     | singleStatement body
-                     | empty'''
-
-    # | questCall SEMICOLON
-    def p_singleStatement(self, p):
-        '''singleStatement : pandora
-                           | declaration
-                           | inputOutput
-                           | assignExpression
-                           | valueExpression SEMICOLON
-                           | SEMICOLON'''
-
-    def p_singleStatement_valueExpression_error(self, p):
-        '''singleStatement : valueExpression error'''
-        self.append_error('Missing terminator(;)',
-            line=p.lineno(2),
-            char_line=self.lexer.find_column_lex(p.lexpos(2)))
-
-    def p_conditionalStatement(self, p):
-        '''conditionalStatement : trial
-                                | hydra'''
-
-    def p_iterationStatement(self, p):
-        '''iterationStatement : chrono
-                              | hermes
-                              | prophecy'''
-
-    def p_output(self, p):
-        '''output : valueExpression
-                  | empty'''
-
-    def p_inputOutput(self, p):
-        '''inputOutput : OFFER OPPAR id CLPAR SEMICOLON
-                       | ECHO OPPAR output CLPAR SEMICOLON'''
+        p[0] = (p[1][:-1] or None, self.at(p, 1))
+
+    def p_statement_offer(self, p):
+        '''statement : OFFER OPPAR place CLPAR SEMICOLON'''
+        p[0] = n.Offer(*self.at(p, 1), p[3])
+
+    def p_statement_echo(self, p):
+        '''statement : ECHO OPPAR expression CLPAR SEMICOLON
+                     | ECHO OPPAR CLPAR SEMICOLON'''
+        p[0] = n.Echo(*self.at(p, 1), p[3] if len(p) == 6 else None)
+
+    def p_statement_jump(self, p):
+        '''statement : STOP SEMICOLON
+                     | SKIP SEMICOLON
+                     | CHOP SEMICOLON'''
+        p[0] = n.Jump(*self.at(p, 1), p[1])
+
+    def p_statement_bestow(self, p):
+        '''statement : BESTOW expression SEMICOLON
+                     | BESTOW SEMICOLON'''
+        p[0] = n.Bestow(*self.at(p, 1), p[2] if len(p) == 4 else None)
 
     def p_trial(self, p):
-        '''trial : TRIAL OPPAR valueExpression CLPAR OPCOLUMN statement CLCOLUMN nextTrial endTrial'''
+        '''trial : TRIAL OPPAR expression CLPAR block retrials verdict'''
+        p[0] = n.Trial(*self.at(p, 1), [(p[3], p[5])] + p[6], p[7])
 
-    def p_nextTrial(self, p):
-        '''nextTrial : RETRIAL OPPAR valueExpression CLPAR OPCOLUMN statement CLCOLUMN nextTrial
-                     | empty'''
-
-    def p_endTrial(self, p):
-        '''endTrial : VERDICT OPCOLUMN statement CLCOLUMN
+    def p_retrials(self, p):
+        '''retrials : retrials RETRIAL OPPAR expression CLPAR block
                     | empty'''
+        p[0] = p[1] + [(p[4], p[6])] if len(p) == 7 else []
+
+    def p_verdict(self, p):
+        '''verdict : VERDICT block
+                   | empty'''
+        p[0] = p[2] if len(p) == 3 else None
 
     def p_hydra(self, p):
-        '''hydra : HYDRA OPPAR id CLPAR OPCOLUMN cases CLCOLUMN'''
+        '''hydra : HYDRA OPPAR expression CLPAR OPCOLUMN semicolons heads slain CLCOLUMN'''
+        p[0] = n.Hydra(*self.at(p, 1), p[3], p[7], p[8])
 
-    def p_cases(self, p):
-        '''cases : semiColonLoop head slain semiColonLoop
+    def p_semicolons(self, p):
+        '''semicolons : semicolons SEMICOLON
+                      | empty'''
+
+    def p_heads(self, p):
+        '''heads : heads HEAD OPPAR expression CLPAR COLON statements
                  | empty'''
+        p[0] = []
+        if len(p) == 8:
+            p[0] = p[1] + [n.Head(*self.at(p, 2), p[4], p[7])]
 
-    def p_loopBody(self, p):
-        '''loopBody : loopStatement breaker loopBody
-                    | empty'''
+    def p_slain(self, p):
+        '''slain : SLAIN COLON statements
+                 | empty'''
+        p[0] = p[3] if len(p) == 4 else None
 
-    def p_loopStatement(self, p):
-        '''loopStatement : singleStatement
-                         | loopTrial
-                         | loopHydra
-                         | iterationStatement
-                         | empty'''
+    def p_chrono(self, p):
+        '''chrono : CHRONO OPPAR loopTarget PAST expression FUTURE expression day CLPAR block'''
+        p[0] = n.Chrono(*self.at(p, 1), p[3], p[5], p[7], p[8], p[10])
 
-    def p_loopTrial(self, p):
-        '''loopTrial : TRIAL OPPAR valueExpression CLPAR OPCOLUMN loopBody CLCOLUMN loopNextTrial loopEndTrial'''
+    def p_day(self, p):
+        '''day : DAY expression
+               | empty'''
+        p[0] = p[2] if len(p) == 3 else None
 
-    def p_loopNextTrial(self, p):
-        '''loopNextTrial : RETRIAL OPPAR valueExpression CLPAR OPCOLUMN loopBody CLCOLUMN loopNextTrial
-                         | empty'''
+    def p_hermes(self, p):
+        '''hermes : HERMES OPPAR loopTarget IN expression CLPAR block'''
+        p[0] = n.Hermes(*self.at(p, 1), p[3], p[5], p[7])
 
-    def p_loopEndTrial(self, p):
-        '''loopEndTrial : VERDICT OPCOLUMN loopBody CLCOLUMN
-                        | empty'''
+    def p_loopTarget_new(self, p):
+        '''loopTarget : dataType ID'''
+        p[0] = n.Var(*self.at(p, 2), p[2], [], None, p[1])
 
-    def p_loopHdyra(self, p):
-        '''loopHydra : HYDRA OPPAR id CLPAR OPCOLUMN loopCases CLCOLUMN'''
+    def p_loopTarget_place(self, p):
+        '''loopTarget : place'''
+        p[0] = p[1]
 
-    def p_loopCases(self, p):
-        '''loopCases : semiColonLoop loopHead loopSlain semiColonLoop
-                     | empty'''
+    def p_prophecy(self, p):
+        '''prophecy : PROPHECY OPPAR expression CLPAR block'''
+        p[0] = n.Prophecy(*self.at(p, 1), p[3], p[5])
 
-    def p_loopHead(self, p):
-        '''loopHead :  HEAD OPPAR valueExpression CLPAR COLON loopBody chop loopHead
-                    | empty'''
+    # Expressions
 
-    def p_loopSlain(self, p):
-        '''loopSlain : SLAIN COLON loopBody
-                     | empty'''
+    def p_expression_binary(self, p):
+        '''expression : expression PLUS_OP expression
+                      | expression MINUS_OP expression
+                      | expression PRODUCT_OP expression
+                      | expression DIV_OP expression
+                      | expression MOD_OP expression
+                      | expression POW_OP expression
+                      | expression EQ_OP expression
+                      | expression NE_OP expression
+                      | expression GT_OP expression
+                      | expression GTE_OP expression
+                      | expression LT_OP expression
+                      | expression LTE_OP expression
+                      | expression AND_OP expression
+                      | expression OR_OP expression'''
+        p[0] = n.Binary(*self.at(p, 2), p[2], p[1], p[3])
+
+    def p_expression_unary(self, p):
+        '''expression : NOT_OP expression
+                      | MINUS_OP expression %prec UMINUS'''
+        p[0] = n.Unary(*self.at(p, 1), p[1], p[2])
+
+    def p_expression_group(self, p):
+        '''expression : OPPAR expression CLPAR'''
+        p[0] = p[2]
+
+    def p_expression_place(self, p):
+        '''expression : place'''
+        p[0] = p[1]
+
+    def p_expression_num(self, p):
+        '''expression : NUM'''
+        p[0] = n.Num(*self.at(p, 1), p[1])
+
+    def p_expression_text(self, p):
+        '''expression : TEXT'''
+        p[0] = n.Text(*self.at(p, 1), unescape(p[1]))
+
+    def p_expression_bool(self, p):
+        '''expression : BOOL'''
+        p[0] = n.Bool(*self.at(p, 1), p[1] == 'BLESSED')
+
+    def p_expression_none(self, p):
+        '''expression : NONE'''
+        p[0] = n.Nothing(*self.at(p, 1))
+
+    def p_place_name(self, p):
+        '''place : ID'''
+        p[0] = n.Name(*self.at(p, 1), p[1])
+
+    def p_place_call(self, p):
+        '''place : ID OPPAR arguments CLPAR
+                 | ID OPPAR CLPAR'''
+        p[0] = n.Call(*self.at(p, 1), p[1], p[3] if len(p) == 5 else [])
+
+    def p_place_convert(self, p):
+        '''place : GOLD OPPAR expression CLPAR
+                 | SILVER OPPAR expression CLPAR
+                 | SONG OPPAR expression CLPAR
+                 | FATE OPPAR expression CLPAR
+                 | GEMINI OPPAR expression CLPAR'''
+        p[0] = n.Call(*self.at(p, 1), p[1], [p[3]])
+
+    def p_place_index(self, p):
+        '''place : place OPBRACK expression CLBRACK'''
+        p[0] = n.Index(*self.at(p, 2), p[1], p[3])
+
+    def p_place_field(self, p):
+        '''place : place DOT ID'''
+        p[0] = n.Field(*self.at(p, 3), p[1], p[3])
+
+    def p_arguments(self, p):
+        '''arguments : arguments COMMA expression
+                     | expression'''
+        p[0] = p[1] + [p[3]] if len(p) == 4 else [p[1]]
 
     def p_empty(self, p):
         'empty :'
-        # print('Empty')
-        pass
 
-    def p_error(self, p):
-        # None EOF
-        if p is None:
-            self.append_error(f"End Of File | Tip : put OLYMPUS block")
-            return
+    # Errors
 
-        message = f"Syntax error : "
-        if p.type not in RESERVED_WORDS_LIST: # Reserved words
-            message += " before "
-        self.append_error(
-            message=f"{message} {p.value!r}", line=p.lineno, char_line=p.char_line)
-        # self.parser.errok() # disable to use p_name_error
+    def p_error(self, token):
+        """Report the unexpected token, then add what was missing or give up."""
+        wanted = {t for t in [*self.tokens, '$end'] if self.accepts(t)}
+        last = self.last_token
+        last = getattr(last, 'after', last)
+        line = last.lineno if last else 1
+        char_line = last.char_line + len(last.value) if last else 1
 
+        if token and token.type == 'OPCURL' and not wanted & {'OPCOLUMN', 'CLCOLUMN', 'OLYMPUS'}:
+            raise MythError('{ } can only fill an array where it gets its name, like '
+                'GOLD list[] = {1, 2};', SYNTAX, token.lineno, token.char_line)
+        if token and wanted == {'CLBRACK'} and last.type == 'OPBRACK':
+            raise MythError('Any size fits here, so leave it out and write []',
+                SYNTAX, token.lineno, token.char_line)
 
-    def __init__(self,lex_debug=False, debug=False):
-        self.lexer = self.lexer(debug=lex_debug)
-        self.parser = yacc.yacc(start=self.start, module=self, debug=debug)
+        # Where a block could end, nothing is missing: the token is just wrong.
+        missing = None
+        if not wanted & {'CLCOLUMN', 'OLYMPUS', '$end'}:
+            missing = next((t for t in REPAIRS if t in wanted), None)
+
+        if token is None:
+            if missing:
+                message = f"Missing '{REPAIRS[missing]}' at the end of the program"
+            else:
+                message = "The program ended too early. Is a block missing its '|>|'?"
+            raise MythError(message, SYNTAX, line, char_line)
+        if not missing:
+            raise MythError(self.explain(token, wanted), SYNTAX, token.lineno, token.char_line)
+
+        self.ERROR_LIST.append(MythError(
+            f"Missing '{REPAIRS[missing]}' after {last.value!r}", SYNTAX, line, char_line))
+        added = type(token)()
+        added.type, added.value = missing, REPAIRS[missing]
+        added.lineno, added.lexpos, added.char_line = line, last.lexpos, char_line
+        added.after = last
+        self.pending.appendleft(token)
+        self.next_token = added
+        self.parser.errok()
+        return added
+
+    def accepts(self, token_type):
+        """Would the parser take this token now? Tries it on a copy of the stack."""
+        parser, stack = self.parser, list(self.parser.statestack)
+        while True:
+            action = parser.action[stack[-1]].get(token_type)
+            if action is None or action >= 0:
+                return action is not None
+            rule = parser.productions[-action]
+            if rule.len:
+                del stack[-rule.len:]
+            stack.append(parser.goto[stack[-1]][rule.name])
+
+    def explain(self, token, wanted):
+        if wanted == {'$end'}:
+            return f'Nothing can come after the OLYMPUS block, but found {token.value!r}'
+        if token.type in TIPS:
+            return TIPS[token.type]
+        if 'OLYMPUS' in wanted:
+            if token.type == 'OPCOLUMN':
+                return "OLYMPUS keyword is missing before '|<|'"
+            return (f"{token.value!r} can't be used here. Only declarations, CHESTs, "
+                    'QUESTs and SUMMONs can come before the OLYMPUS block')
+        if wanted == {'TEXT'}:
+            return 'SUMMON needs the name of a file, like SUMMON "basics";'
+        for word in ('++', '--'):
+            if word in self.just_read:
+                return f'Mythos has no {word}. Write x {word[0]}= 1; instead'
+        if 'NUM' in wanted and 'CLCOLUMN' not in wanted:
+            return f'Expected a value but found {token.value!r}'
+        if 'ID' in wanted and wanted <= {'ID', 'OPPAR'}:
+            reserved = ', which is a reserved word' if token.type in RESERVED_WORDS_LIST else ''
+            return f'Expected a name but found {token.value!r}{reserved}'
+        if wanted == {'OPCOLUMN'}:
+            return f"Expected '|<|' to open a block but found {token.value!r}"
+        if wanted == {'OPCURL'}:
+            return ("With a size, the values go in { }. To use another array, leave "
+                    'the size out: GOLD a[] = other;')
+        if wanted == {'OPPAR'}:
+            return f"Expected '(' but found {token.value!r}"
+        return f'Unexpected {token.value!r}'
+
+    # Plumbing
+
+    def __init__(self):
         self.ERROR_LIST = []
-        self.found_MAIN = False
+        self.parser = yacc.yacc(module=self, start=self.start,
+            errorlog=yacc.PlyLogger(self))
+        self.grammar_problems = ''.join(self.grammar_log)
 
-    def append_error(self, message="", code="syntax", params="", line=0, char_line=0):
-        self.ERROR_LIST.append(SyntaxValidationError(message, code, params, line, char_line))
+    # PLY writes its warnings to this object as if it were a file. A clean
+    # grammar writes nothing, and the tests make sure of that.
+    grammar_log = ()
 
-    def test(self, data, baseline=1, run_lexical=False):
+    def write(self, text):
+        self.grammar_log += (text,)
+
+    def at(self, p, index):
+        token = p.slice[index]
+        return token.lineno, token.char_line
+
+    def token(self):
+        """Next token for the parser. ``last_token`` is the one before it."""
+        self.last_token = self.next_token
+        self.next_token = self.pending.popleft() if self.pending else None
+        if self.next_token:
+            self.just_read = (self.just_read + self.next_token.value)[-3:]
+        return self.next_token
+
+    def input(self, data):
+        """PLY calls this on its lexer. The tokens are already waiting."""
+
+    def parse(self, tokens):
+        """Return ``(tree, errors)``. ``tree`` is None when there are errors."""
         self.ERROR_LIST = []
-        self.lexer.input(data, baseline)
-
-        tracking = False
-        if DEBUG: tracking = True
-        result = self.parser.parse(data, lexer=self.lexer.lexer, tracking=False)
-        return result
-
-
-
-syntax = None
-if DEBUG: syntax = MythSyntax(lex_debug=True, debug=True)
-else:syntax = MythSyntax()
-
-def parse(data="", baseline=1):
-
-    syntax.test(data, baseline)
-    # if syntax.ERROR_LIST: raise SyntaxValidationError(syntax.ERROR_LIST)
-    return syntax.lexer.TOKEN_LIST, True, syntax.ERROR_LIST
+        self.last_token = self.next_token = None
+        self.pending = deque(tokens)
+        self.just_read = ''  # the last characters, for explain
+        tree = None
+        try:
+            tree = self.parser.parse(lexer=self)
+        except MythError as error:
+            self.ERROR_LIST.append(error)
+        return (None if self.ERROR_LIST else tree), self.ERROR_LIST
 
 
+def file_name(text):
+    """SUMMON "heroes"; and SUMMON "heroes.myth"; mean the same."""
+    return text[1:-1].removesuffix('.myth')
 
 
+def unescape(text):
+    return re.sub(r'\\(.)', lambda escape: ESCAPES[escape[1]], text[1:-1])
