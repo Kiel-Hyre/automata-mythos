@@ -5,6 +5,7 @@ The one error type every compiler phase reports.
 LEXICAL = 'lexical'
 SYNTAX = 'syntax'
 SEMANTIC = 'semantic'
+WARNING = 'warning'  # from the linter, the program still runs
 
 
 class MythError(Exception):

@@ -4,15 +4,14 @@ Parser: turns tokens into a syntax tree (see nodes.py).
 Every ``p_`` method holds one grammar rule in its docstring. PLY reads those
 docstrings and builds the LALR(1) parsing table from them.
 """
+import re
 from collections import deque
 
 from backend.apps.lexxer.generate.ply import yacc
 
 from . import nodes as n
-from .errors import LEXICAL, SYNTAX, MythError
-from .lex import RESERVED_WORDS_LIST, MythLexer
-
-ESCAPES = {'n': '\n', 't': '\t', '"': '"', '\\': '\\'}
+from .errors import SYNTAX, MythError
+from .lex import ESCAPES, RESERVED_WORDS_LIST, MythLexer
 
 # Punctuation the parser can add by itself to keep going after an error, so
 # one forgotten semicolon doesn't hide the mistakes that come after it.
@@ -347,7 +346,7 @@ class MythSyntax:
 
     def p_expression_text(self, p):
         '''expression : TEXT'''
-        p[0] = n.Text(*self.at(p, 1), self.unescape(p.slice[1]))
+        p[0] = n.Text(*self.at(p, 1), unescape(p[1]))
 
     def p_expression_bool(self, p):
         '''expression : BOOL'''
@@ -455,7 +454,6 @@ class MythSyntax:
     # Plumbing
 
     def __init__(self):
-        self.mythLexer = MythLexer()
         self.ERROR_LIST = []
         self.parser = yacc.yacc(module=self, start=self.start,
             errorlog=yacc.PlyLogger(self))
@@ -472,43 +470,27 @@ class MythSyntax:
         token = p.slice[index]
         return token.lineno, token.char_line
 
-    def unescape(self, token):
-        out, chars = [], iter(enumerate(token.value[1:-1], start=1))
-        for offset, char in chars:
-            if char == '\\':
-                char = next(chars)[1]
-                if char not in ESCAPES:
-                    self.ERROR_LIST.append(MythError(
-                        f"Unknown escape '\\{char}'. Use \\n, \\t, \\\" or \\\\",
-                        LEXICAL, token.lineno, token.char_line + offset))
-                char = ESCAPES.get(char, '')
-            out.append(char)
-        return ''.join(out)
-
     def token(self):
         """Next token for the parser. ``last_token`` is the one before it."""
         self.last_token = self.next_token
         self.next_token = self.pending.popleft() if self.pending else None
         return self.next_token
 
-    def parse(self, data=''):
-        """Return ``(tree, tokens, errors)``. ``tree`` is None after an error."""
+    def input(self, data):
+        """PLY calls this on its lexer. The tokens are already waiting."""
+
+    def parse(self, tokens):
+        """Return ``(tree, errors)``. ``tree`` is None when there are errors."""
         self.ERROR_LIST = []
         self.last_token = self.next_token = None
-
-        self.mythLexer.input(data)
-        tokens = self.mythLexer.TOKEN_LIST
-        if self.mythLexer.ERROR_LIST:
-            # A skipped character would only cause confusing syntax errors.
-            return None, tokens, self.mythLexer.ERROR_LIST
-
         self.pending = deque(tokens)
         tree = None
         try:
             tree = self.parser.parse(lexer=self)
         except MythError as error:
             self.ERROR_LIST.append(error)
-        return (None if self.ERROR_LIST else tree), tokens, self.ERROR_LIST
+        return (None if self.ERROR_LIST else tree), self.ERROR_LIST
 
-    def input(self, data):
-        """PLY calls this on its lexer. The tokens are already waiting."""
+
+def unescape(text):
+    return re.sub(r'\\(.)', lambda escape: ESCAPES[escape[1]], text[1:-1])

@@ -10,7 +10,7 @@ urlpatterns = [
 ]
 
 
-# catch-all for frontend
+# The page handles every other address. A missing file or API stays a 404.
 urlpatterns += [
-    re_path('.*', never_cache(TemplateView.as_view(template_name='index.html'))),
+    re_path('^(?!api/|static/)', never_cache(TemplateView.as_view(template_name='index.html'))),
 ]

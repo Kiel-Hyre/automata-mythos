@@ -2,14 +2,16 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from backend.apps.lexxer.generate.myth.compiler import compile_source
+from backend.apps.lexxer.generate.myth.compiler import compile_source, format_source
 
 
 class Command(BaseCommand):
-    help = 'Check a Mythos program for errors. Programs only run in the browser.'
+    help = 'Check a Mythos program. Programs only run in the browser.'
 
     def add_arguments(self, parser):
         parser.add_argument('file', type=Path, help='the .myth file to check')
+        parser.add_argument('--format', action='store_true',
+            help='tidy the spacing of the file first')
         parser.add_argument('--wat', action='store_true',
             help='print the WebAssembly it compiles to')
 
@@ -20,9 +22,20 @@ class Command(BaseCommand):
         except (OSError, UnicodeDecodeError) as error:
             raise CommandError(f"Can't read {path}: {error}")
 
+        if options['format']:
+            formatted, _ = format_source(source)
+            if formatted not in (None, source):
+                path.write_text(formatted, encoding='utf-8')
+                source = formatted
+                self.stderr.write(f'{path}: formatted')
+
         result = compile_source(source)
-        for error in result.errors:
-            self.stderr.write(f'{path}:{error!r}')
+        for problem in result.errors + result.warnings:
+            self.stderr.write(f'{path}:{problem!r}')
         if result.errors:
             raise CommandError(f'{len(result.errors)} error(s)')
-        self.stdout.write(result.wat if options['wat'] else f'{path}: no errors')
+        if options['wat']:
+            self.stdout.write(result.wat)
+        else:
+            for step in result.steps:
+                self.stdout.write(f'{step.name:<16}{step.detail}')

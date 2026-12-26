@@ -9,10 +9,10 @@ from django.test import SimpleTestCase
 from .runner import olympus
 
 
-class ExecuteTests(SimpleTestCase):
+class ApiTests(SimpleTestCase):
 
-    def execute(self, source, status=200):
-        response = self.client.post('/api/lexxer/execute/', {'raw_data': source},
+    def execute(self, source, status=200, action='execute'):
+        response = self.client.post(f'/api/lexxer/{action}/', {'raw_data': source},
             content_type='application/json')
         self.assertEqual(response.status_code, status)
         return response.json()
@@ -27,6 +27,33 @@ class ExecuteTests(SimpleTestCase):
         self.assertEqual(answer['data']['lexical'][0], {
             'type': 'OLYMPUS', 'value': 'OLYMPUS', 'description': 'reserved word',
             'lineno': 1, 'char_line': 1})
+
+    def test_steps(self):
+        def steps(source):
+            return [(step['name'], step['detail'], step['success'])
+                for step in self.execute(source)['data']['steps']]
+
+        size = len(base64.b64decode(self.execute(olympus(''))['data']['wasm']))
+        self.assertEqual(steps(olympus('')), [
+            ('Lexer', '3 tokens', True), ('Parser', 'syntax tree with 1 node', True),
+            ('Checker', 'names and types fit', True),
+            ('Code generator', f'{size:,} bytes of WebAssembly', True)])
+        self.assertEqual(steps(olympus('ECHO(x + y);'))[2:], [('Checker', '2 errors', False)])
+        self.assertEqual(steps(olympus('GOLD = 1;'))[1:], [('Parser', '1 error', False)])
+        self.assertEqual(steps('@'), [('Lexer', '1 error', False)])
+
+    def test_check(self):
+        answer = self.execute(olympus('GOLD x;'), action='check')
+        self.assertEqual((answer['success'], answer['errors'], answer['data']), (True, [], None))
+        self.assertEqual(answer['warnings'], [{
+            'code': 'warning', 'line': 2, 'char_line': 6, 'message': "'x' is never used"}])
+        self.assertFalse(self.execute('', action='check')['success'])
+
+    def test_format(self):
+        answer = self.execute('OLYMPUS|<|ECHO( 1 );|>|', action='format')
+        self.assertEqual(answer['data']['formatted'], 'OLYMPUS |<|\n  ECHO(1);\n|>|\n')
+        answer = self.execute('OLYMPUS|<|ECHO( 1 );', action='format')
+        self.assertEqual((answer['success'], answer['data']['formatted']), (False, None))
 
     def test_a_bad_program(self):
         answer = self.execute('\n\n  ' + olympus('ECHO(x);'))
@@ -49,6 +76,13 @@ class ExecuteTests(SimpleTestCase):
         self.assertEqual(answer['errors'][0]['code'], 'request')
 
 
+class AddressTests(SimpleTestCase):
+
+    def test_missing_files_are_not_the_page(self):
+        for address in ('/static/js/old.js', '/api/nope/'):
+            self.assertEqual(self.client.get(address).status_code, 404)
+
+
 class MythCommandTests(SimpleTestCase):
 
     def myth(self, source, *options):
@@ -60,9 +94,18 @@ class MythCommandTests(SimpleTestCase):
                 call_command('myth', str(path), *options, stdout=out, stderr=err)
             except CommandError as error:
                 err.write(str(error))
+            self.source = path.read_text(encoding='utf-8')
         return out.getvalue(), err.getvalue()
 
     def test_command(self):
-        self.assertIn('no errors', self.myth(olympus(''))[0])
+        self.assertIn('names and types fit', self.myth(olympus(''))[0])
+        self.assertIn("2:6 warning: 'x' is never used", self.myth(olympus('GOLD x;'))[1])
         self.assertTrue(self.myth(olympus(''), '--wat')[0].startswith('(module'))
         self.assertIn("program.myth:2:6 semantic: 'x' is not declared", self.myth(olympus('ECHO(x);'))[1])
+
+    def test_format(self):
+        self.assertIn('formatted', self.myth('OLYMPUS|<||>|', '--format')[1])
+        self.assertEqual(self.source, 'OLYMPUS |<| |>|\n')
+        self.assertNotIn('formatted', self.myth('OLYMPUS |<| |>|\n', '--format')[1])
+        self.myth('OLYMPUS|<|', '--format')
+        self.assertEqual(self.source, 'OLYMPUS|<|')

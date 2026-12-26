@@ -1,6 +1,8 @@
 """
 Lexer: turns Mythos source text into tokens.
 """
+import re
+
 from backend.apps.lexxer.generate.ply import lex
 
 from .errors import LEXICAL, MythError
@@ -41,6 +43,8 @@ reserved_words = {
 }
 
 RESERVED_WORDS_LIST = list(reserved_words.values())
+
+ESCAPES = {'n': '\n', 't': '\t', '"': '"', '\\': '\\'}
 
 
 class MythLexer:
@@ -101,7 +105,9 @@ class MythLexer:
 
     def t_COMMENT(self, t):
         r'\?\?.*'
-        pass
+        # Only the formatter wants these, so they don't go to the parser
+        t.char_line = self.find_column(t)
+        self.COMMENT_LIST.append(t)
 
     def t_OPCOLUMN(self, t):
         r'\|\<\|'
@@ -337,6 +343,11 @@ class MythLexer:
         t.type = 'TEXT'
         t.char_line = self.find_column(t)
         t.description = 'text-literal'
+        for escape in re.finditer(r'\\(.)', t.value):
+            if escape[1] not in ESCAPES:
+                self.append_error(
+                    f"Unknown escape '{escape[0]}'. Use \\n, \\t, \\\" or \\\\",
+                    line=t.lineno, char_line=t.char_line + escape.start())
         return t
 
     def t_OPEN_TEXT(self, t):
@@ -371,8 +382,9 @@ class MythLexer:
         self.ERROR_LIST.append(MythError(message, LEXICAL, line, char_line))
 
     def input(self, data=''):
-        """Read all of ``data``, filling TOKEN_LIST and ERROR_LIST."""
+        """Read all of ``data``, filling the three lists."""
         self.data = data
+        self.COMMENT_LIST = []
         self.ERROR_LIST = []
         self.TOKEN_LIST = []
         self.lexer.lineno = 1

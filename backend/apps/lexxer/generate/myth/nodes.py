@@ -2,7 +2,7 @@
 Syntax tree nodes. The parser builds them, the checker fills in the fields
 marked "checker", and the code generator reads both.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, List, Optional
 
 
@@ -10,6 +10,12 @@ from typing import Any, List, Optional
 class Node:
     line: int
     char_line: int
+
+    def blocks(self):
+        """The lists of statements directly inside this node."""
+        found = [body for _, body in getattr(self, 'branches', [])]
+        found += [getattr(self, part, None) for part in ('verdict', 'slain', 'body')]
+        return [block for block in found if block is not None]
 
 
 # Expressions. ``type`` is always filled in by the checker.
@@ -215,3 +221,16 @@ class Program(Node):
     quests: List[Quest]
     globals: List[Var]
     body: List[Node]
+
+
+def walk(node):
+    """Every node in a tree, from top to bottom."""
+    waiting = [node]
+    while waiting:
+        item = waiting.pop()
+        if isinstance(item, (list, tuple)):
+            waiting.extend(reversed(item))
+        elif isinstance(item, Node):
+            yield item
+            # What the checker filled in points to other parts of the tree
+            waiting.extend(getattr(item, f.name) for f in reversed(fields(item)) if f.init)

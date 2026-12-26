@@ -26,11 +26,17 @@ BUILTINS = {
 class Symbol:
     """A variable, parameter or constant."""
 
-    def __init__(self, name, type, constant=False, is_global=False):
-        self.name = name
+    def __init__(self, node, type, constant=False, is_global=False, hides=None):
+        self.name = node.name
+        self.node = node
         self.type = type
         self.constant = constant
         self.is_global = is_global
+        # For the linter
+        self.hides = hides  # the Symbol of an outer block with this name
+        self.reads = 0
+        self.writes = 0
+        self.is_loop = False
 
 
 class QuestInfo:
@@ -39,6 +45,7 @@ class QuestInfo:
         self.node = node
         self.params = params
         self.reward = reward
+        self.is_called = False
 
 
 class Checker:
@@ -51,6 +58,9 @@ class Checker:
         self.scopes = [{}]
         self.quest = None  # the QUEST being checked, None in OLYMPUS
         self.inside = []  # enclosing 'loop' and 'hydra' blocks
+        # For the linter
+        self.symbols = []
+        self.used_chests = set()
 
     def error(self, node, message):
         self.ERROR_LIST.append(MythError(message, SEMANTIC, node.line, node.char_line))
@@ -71,6 +81,9 @@ class Checker:
             self.chests.setdefault(chest.name, ChestType(chest.name))
         for chest in program.chests:
             self.declare_fields(chest)
+        self.used_chests = {
+            var.type_name.name for chest in program.chests for var in chest.fields
+            if var.type_name.name != chest.name}
         self.check_endless_chests()
         for quest in program.quests:
             quest.info = QuestInfo(quest, [self.param_type(p) for p in quest.params],
@@ -146,6 +159,8 @@ class Checker:
         if not found and report:
             self.error(type_name, f'There is no CHEST named {name!r}'
                 + self.suggest(name, self.chests))
+        if report:  # otherwise it is a second look at the same words
+            self.used_chests.add(name)
         return found or UNKNOWN
 
     def var_type(self, var, report=True):
@@ -159,7 +174,9 @@ class Checker:
         scope = self.scopes[-1]
         if node.name in scope and len(self.scopes) > 1:
             self.error(node, f'{node.name!r} is already declared in this block')
-        scope[node.name] = Symbol(node.name, type, constant, len(self.scopes) == 1)
+        hides = next((s[node.name] for s in self.scopes[-2::-1] if node.name in s), None)
+        scope[node.name] = Symbol(node, type, constant, len(self.scopes) == 1, hides)
+        self.symbols.append(scope[node.name])
         return scope[node.name]
 
     def find(self, node):
@@ -244,6 +261,9 @@ class Checker:
 
     def check_Assign(self, node):
         type = self.check_place(node.target, 'assign to')
+        if isinstance(node.target, n.Name) and node.target.symbol:
+            node.target.symbol.reads -= 1
+            node.target.symbol.writes += 1
         if not node.op:
             node.value = self.convert(node.value, type, describe(node.target))
             return
@@ -293,6 +313,7 @@ class Checker:
     def check_loop_target(self, target):
         if isinstance(target, n.Var):
             target.symbol = self.add_symbol(target, self.type_from(target.type_name))
+            target.symbol.is_loop = True
             return target.symbol.type
         return self.check_place(target, 'loop with')
 
@@ -424,6 +445,7 @@ class Checker:
         if symbol is UNKNOWN:
             return UNKNOWN
         node.symbol = symbol
+        symbol.reads += 1
         return symbol.type
 
     def expr_Index(self, node):
@@ -456,6 +478,7 @@ class Checker:
         if node.name in self.quests:
             quest = self.quests[node.name]
             node.target = quest
+            quest.is_called |= quest is not self.quest
             if len(args) != len(quest.params):
                 self.error(node, f'{node.name} takes {count(len(quest.params))} but got {len(args)}')
             node.args = [
@@ -582,9 +605,7 @@ def has_jump(statements, word):
             return True
         if isinstance(s, loops if word == 'STOP' else own):
             continue
-        blocks = [body for _, body in getattr(s, 'branches', [])]
-        blocks += [head.body for head in getattr(s, 'heads', [])]
-        blocks += [getattr(s, part, None) or [] for part in ('verdict', 'slain', 'body')]
+        blocks = s.blocks() + [head.body for head in getattr(s, 'heads', [])]
         if any(has_jump(block, word) for block in blocks):
             return True
         if never_ends(s):

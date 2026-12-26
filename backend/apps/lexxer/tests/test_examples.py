@@ -3,6 +3,8 @@ The programs in examples/ are the first ones people see, so they have to work.
 """
 from pathlib import Path
 
+from backend.apps.lexxer.generate.myth.compiler import check_source
+
 from .runner import RunTestCase
 
 EXAMPLES = Path(__file__).resolve().parents[4] / 'examples'
@@ -36,3 +38,4 @@ class ExampleTests(RunTestCase):
             with self.subTest(name):
                 source = (EXAMPLES / f'{name}.myth').read_text(encoding='utf-8')
                 self.assertPrints(source, *lines, inputs=inputs)
+                self.assertEqual(check_source(source)[1].warnings, [])
