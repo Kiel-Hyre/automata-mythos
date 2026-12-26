@@ -4,10 +4,10 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from backend.apps.lexxer.generate.myth.lex import reserved_words
-from backend.apps.lexxer.generate.myth.library import LIBRARY, NATIVE
+from myth.lex import reserved_words
+from myth.library import LIBRARY, NATIVE
 
-from .runner import NODE
+from myth.tests.runner import NODE
 
 PROGRAM = '''\
 ?? Cerberus isn't a name
@@ -57,7 +57,7 @@ class SuggestTests(unittest.TestCase):
         words, native, parentheses = self.ask(['WORDS'], ['NATIVE'], ['PARENTHESES'])
         self.assertEqual(sorted(words), sorted([*reserved_words, 'BLESSED', 'CURSED']))
         self.assertEqual(sorted(native), sorted(NATIVE))
-        grammar = (Path(__file__).parents[1] / 'generate/myth/syn.py').read_text(encoding='utf-8')
+        grammar = (Path(__file__).resolve().parents[4] / 'myth/syn.py').read_text(encoding='utf-8')
         self.assertEqual(set(parentheses),
             set(re.findall(r'(\w+) OPPAR', grammar)) - {'ID', 'QUEST', 'gives', 'GT_OP'})
 
@@ -92,7 +92,8 @@ class SuggestTests(unittest.TestCase):
         }, 'SUMMON "gods"; GOLD gift;\nOLYMPUS |<|\n  ')
         self.assertSuggests({'M': ['MEASURE'], 'SO': ['SONG', 'SORT'], 'T': ['TOTAL', 'TRIAL']},
             'SUMMON "basics";\nOLYMPUS |<|\n  ')
-        self.assertSuggests({'"': ['basics', 'gods', 'titans'], '"g': ['gods'], '"gods': [], '"x': []},
+        self.assertSuggests({'"': [*sorted(LIBRARY)[:1], 'gods', *sorted(LIBRARY)[1:], 'titans'],
+            '"std.f': ['std.files'], '"g': ['gods'], '"gods': [], '"x': []},
             'SUMMON ')
         self.assertSuggests({'z': []}, '?? SUMMON "gods";\n')
 
@@ -109,11 +110,11 @@ class SuggestTests(unittest.TestCase):
             return [(o['text'], o.get('summon')) for o in answer['options'] if o['text'] not in WORDS]
 
         self.assertEqual(options('OLYMPUS |<| h'),
-            [('HOPE', 'party'), ('Hero', 'party'), ('hit', 'party')])
+            [('std.json.has', 'std.json'), ('HOPE', 'party'), ('Hero', 'party'), ('hit', 'party')])
         self.assertEqual(options('OLYMPUS |<| hit'), [('hit', 'party')])
         self.assertEqual(options('OLYMPUS |<| MEAS'), [('MEASURE', 'basics')])
         self.assertEqual(options('SUMMON "party"; OLYMPUS |<| h'),
-            [('hit', None), ('HOPE', None), ('Hero', None)])
+            [('hit', None), ('HOPE', None), ('Hero', None), ('std.json.has', 'std.json')])
         self.assertEqual(options('QUEST hit() |<| |>| OLYMPUS |<| hi'), [('hit', None)])
         self.assertEqual(options('OLYMPUS |<| x.h'), [])
 
@@ -128,6 +129,34 @@ class SuggestTests(unittest.TestCase):
             for typed in ('g.zap(zeus, ', 'b.MEASURE(', 'zap(')))
         self.assertEqual((help['parameters'], help['active']), (['God who', 'GOLD volts'], 1))
         self.assertEqual((measure['parameters'], none), (['SONG or array'], None))
+
+    def test_folders(self):
+        files = {'std.files': '?? a\nQUEST read(SONG path) REWARD SONG;\n?? b\nQUEST remove(SONG path);\nQUEST rest();', 'a.b.sea': GODS}
+
+        def options(before):
+            answer, = self.ask(['suggest', before, '; |>|', files])
+            return [(o['text'], o.get('summon')) for o in answer['options'] if o['text'] not in WORDS]
+
+        summoned = 'SUMMON "std.files"; SUMMON "a/b/sea.myth"; OLYMPUS |<| a.b.sea.God zeus; '
+        for before, expected in {
+            'OLYMPUS |<| st': [('std', None)], 'OLYMPUS |<| std.': [('files', None)], 'OLYMPUS |<| a.': [('b', None)],
+            'OLYMPUS |<| std.files.r': [('read', 'std.files'), ('remove', 'std.files')],
+            'OLYMPUS |<| rea': [('std.files.read', 'std.files')],
+            summoned + 'std.files.r': [('read', None), ('remove', None)], summoned + 'rea': [],
+            summoned + 'std . files.rem': [('remove', None)], summoned + 'a.b.sea.G': [('God', None)],
+            summoned + 'ze': [('zeus', None)], summoned + 'zeus.d': [('domain', None)], summoned + 'std.f': [('files', None)],
+        }.items():
+            with self.subTest(before):
+                self.assertEqual(options(before), expected)
+        help, = self.ask(['parameterHelp', summoned + 'std.files.read(', '', files])
+        self.assertEqual((help['parameters'], help['name']), (['SONG path'], 'read'))
+
+    def test_block_comments(self):
+        program = '?* QUEST fake() SUMMON "gods";\n GOLD hidden; *?\n?* Climbs\n   up. *?\nQUEST climb(GOLD height) |<| |>|\n'
+        self.assertSuggests({'hi': [], 'f': ['FATE', 'FUTURE'], 'z': [], 'cl': ['climb'], '?* c': [], '?* a *? cl': ['climb'],
+            '?*\n c': []}, program + 'OLYMPUS |<| ')
+        help, none = self.ask(*(['parameterHelp', program + typed, '', FILES] for typed in ('climb(', '?* climb(')))
+        self.assertEqual((help['detail'], none), ('Climbs up.', None))
 
     def test_held_quests(self):
         program = PROGRAM.replace('OLYMPUS', '''CHEST Kit |<| QUEST tool = climb; |>|

@@ -1,0 +1,41 @@
+?? Files with text in them. A path like "notes.txt" starts in the folder that you
+?? run the program from. Use / for a file in another folder: "saves/one.txt".
+?? A mistake, like reading a file that isn't there, stops the program.
+??
+?? A program can only use that folder and what is in it, and no names that start
+?? with a dot. To allow all of your files: myth hello.myth --run --trust
+
+SUMMON "basics";
+SUMMON "std.string" AS string;
+
+?? The whole text of a file.
+QUEST read(SONG path) REWARD SONG;
+
+?? The text of a file, line by line.
+QUEST lines(SONG path) REWARD SONG[] |<|
+  SONG text = read(path);
+  TRIAL (text == "") |<|
+    SONG nothing[0];
+    BESTOW nothing;
+  |>|
+  ?? The end of the last line is not the start of another one
+  TRIAL (string.ends(text, "\n")) |<|
+    text = string.part(text, 0, MEASURE(text) - 1);
+  |>|
+  BESTOW string.split(text, "\n");
+|>|
+
+?? Makes a file with this text. What was in it before is gone.
+QUEST write(SONG path, SONG text);
+
+?? Puts text at the end of a file, and makes the file when it isn't there.
+QUEST append(SONG path, SONG text);
+
+?? Is there a file or a folder with this name?
+QUEST exists(SONG path) REWARD FATE;
+
+?? Deletes a file for good.
+QUEST remove(SONG path);
+
+?? What is in a folder, "" for the one you are in. Folders end with a /.
+QUEST list(SONG folder) REWARD SONG[];

@@ -217,3 +217,8 @@ MEDIA_URL = '/media/'
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
 }
+
+# Running programs for the page, see apps/lexxer/runs.py
+MYTH_SECONDS = 10  # how long one can be busy, without the time it waits for answers
+MYTH_PATIENCE = 600  # seconds that one waits for an answer
+MYTH_MAX_RUNS = 10  # at the same time

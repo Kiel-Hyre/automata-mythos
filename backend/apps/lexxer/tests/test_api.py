@@ -1,12 +1,14 @@
 import base64
-import tempfile
-from io import StringIO
-from pathlib import Path
+import json
+import threading
+import unittest
+import uuid
+from unittest.mock import patch
 
-from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase
 
-from .runner import olympus
+from backend.apps.lexxer import runs
+from myth.tests.runner import NODE, olympus
 
 
 class ApiTests(SimpleTestCase):
@@ -94,36 +96,84 @@ class ApiTests(SimpleTestCase):
         self.assertEqual(answer['errors'][0]['code'], 'request')
 
 
+@unittest.skipUnless(NODE, 'Node.js is needed to run compiled programs')
+class RunTests(SimpleTestCase):
+
+    def start(self, source, **more):
+        response = self.client.post('/api/lexxer/run/', {'raw_data': source, **more}, content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.addCleanup(response.close)
+        lines = (json.loads(line) for line in response.streaming_content if line.strip())
+        return next(lines), lines
+
+    def answer(self, run, text):
+        return self.client.post(f'/api/lexxer/run/{run}/answer/', {'text': text},
+            content_type='application/json').status_code
+
+    def test_a_program(self):
+        compiled, events = self.start('SUMMON "std.files"; ' + olympus('''
+            SONG who; OFFER(who); ECHO("Hi " + who + std.files.read("a.txt")); OFFER(who);
+            std.files.write("b/c.txt", who); std.files.remove("old.txt");'''),
+            saved={'a.txt': '!\n', 'old.txt': '', 'same.txt': 'x'})
+        self.assertEqual((compiled['type'], compiled['errors']), ('compiled', []))
+        self.assertEqual(compiled['data']['steps'][0]['name'], 'Lexer')
+        self.assertNotIn('wasm', compiled['data'])
+        self.assertEqual(next(events), {'type': 'offer'})
+        self.assertEqual(self.answer(compiled['run'], 'Zoë "'), 204)
+        self.assertEqual(next(events), {'type': 'echo', 'text': 'Hi Zoë "!\n'})
+        self.assertEqual(next(events), {'type': 'offer'})
+        self.assertEqual(self.answer(compiled['run'], ''), 204)
+        self.assertEqual(list(events), [{'type': 'done', 'saved': {'b/c.txt': '', 'old.txt': None}}])
+        self.assertEqual(self.answer(compiled['run'], 'late'), 404)
+        self.assertFalse((runs.FOLDER / compiled['run']).exists())
+
+    def test_a_program_that_does_not_compile(self):
+        compiled, events = self.start(olympus('ECHO(x);'))
+        self.assertEqual((compiled['run'], len(compiled['errors']), list(events)), (None, 1, []))
+
+    def test_a_program_that_fails(self):
+        _, events = self.start('SUMMON "io";' + olympus('ECHO(half(0));'), name='play', files={
+            'io': 'QUEST half(GOLD n) REWARD GOLD |<|\nBESTOW 1 / n; |>|'})
+        self.assertEqual(list(events), [{'type': 'failed', 'message': "Can't divide by zero", 'file': 'io',
+            'line': 2, 'char_line': 10, 'saved': {}}])
+        for files in ({'../a': ''}, {'a': 'x' * 600_000, 'b': 'x' * 600_000}):
+            [event] = self.start(olympus(''), saved=files)[1]
+            self.assertEqual(event['type'], 'failed')
+        _, events = self.start('SUMMON "std.http";' + olympus('ECHO(std.http.get("http://localhost"));'))
+        self.assertIn('turned off here', next(events)['message'])
+
+    def test_when_nobody_listens(self):
+        response = self.client.post('/api/lexxer/run/', {'raw_data': olympus('SONG x; OFFER(x);')},
+            content_type='application/json')
+        lines = iter(response.streaming_content)
+        folder = runs.FOLDER / json.loads(next(lines))['run']
+        next(lines)
+        self.assertTrue(folder.exists())
+        response.close()
+        self.assertFalse(folder.exists())
+
+    def test_limits(self):
+        with patch.object(runs, 'places', threading.BoundedSemaphore(1)):
+            _, waiting = self.start(olympus('SONG x; OFFER(x);'))
+            next(waiting)
+            [event] = self.start(olympus(''))[1]
+            self.assertIn('Too many programs', event['message'])
+        with self.settings(MYTH_SECONDS=1):
+            [event] = self.start(olympus('PROPHECY (BLESSED) |<| GOLD _x; |>|'))[1]
+            self.assertIn('Stopped after 1 second', event['message'])
+        with self.settings(MYTH_PATIENCE=0.1):
+            *_, event = self.start(olympus('SONG x; OFFER(x);'))[1]
+            self.assertIn('there was no answer', event['message'])
+
+    def test_requests_that_are_not_accepted(self):
+        self.assertEqual(self.client.post('/api/lexxer/run/', {'saved': 'x'}, content_type='application/json').status_code, 400)
+        self.assertEqual(self.answer(uuid.uuid4(), 'x'), 404)
+        self.assertEqual(self.answer('..', 'x'), 404)
+        self.assertEqual(self.answer(uuid.uuid4(), None), 400)
+
+
 class AddressTests(SimpleTestCase):
 
     def test_missing_files_are_not_the_page(self):
         for address in ('/static/js/old.js', '/api/nope/'):
             self.assertEqual(self.client.get(address).status_code, 404)
-
-
-class MythCommandTests(SimpleTestCase):
-
-    def myth(self, source, *options):
-        out, err = StringIO(), StringIO()
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'program.myth'
-            path.write_text(source, encoding='utf-8')
-            try:
-                call_command('myth', str(path), *options, stdout=out, stderr=err)
-            except CommandError as error:
-                err.write(str(error))
-            self.source = path.read_text(encoding='utf-8')
-        return out.getvalue(), err.getvalue()
-
-    def test_command(self):
-        self.assertIn('names and types fit', self.myth(olympus(''))[0])
-        self.assertIn("2:6 warning: 'x' is never used", self.myth(olympus('GOLD x;'))[1])
-        self.assertTrue(self.myth(olympus(''), '--wat')[0].startswith('(module'))
-        self.assertIn("program.myth:2:6 semantic: 'x' is not declared", self.myth(olympus('ECHO(x);'))[1])
-
-    def test_format(self):
-        self.assertIn('formatted', self.myth('OLYMPUS|<||>|', '--format')[1])
-        self.assertEqual(self.source, 'OLYMPUS |<| |>|\n')
-        self.assertNotIn('formatted', self.myth('OLYMPUS |<| |>|\n', '--format')[1])
-        self.myth('OLYMPUS|<|', '--format')
-        self.assertEqual(self.source, 'OLYMPUS|<|')

@@ -1,0 +1,157 @@
+?? Arrays of any type. An array never changes its size, so what makes one bigger
+?? or smaller gives a new array back.
+
+SUMMON "basics";
+
+?? Puts numbers or texts in order, from small to big.
+QUEST sort<T>(T list[]) |<|
+  T spare[] = part(list, 0, MEASURE(list));
+  GOLD size = 1;
+  ?? Every part of this size is in order. Two parts next to each other become
+  ?? one, by taking the smallest of their first ones again and again
+  PROPHECY (size < MEASURE(list)) |<|
+    CHRONO (GOLD start PAST 0 FUTURE MEASURE(list) - 1 DAY 2 * size) |<|
+      GOLD left = start;
+      GOLD right = start + size;
+      GOLD middle = LEAST(right, MEASURE(list));
+      GOLD end = LEAST(right + size, MEASURE(list));
+      CHRONO (GOLD i PAST start FUTURE end - 1) |<|
+        FATE takeRight = left >= middle;
+        TRIAL (left < middle AND right < end) |<|
+          takeRight = list[right] < list[left];
+        |>|
+        TRIAL (takeRight) |<|
+          spare[i] = list[right];
+          right += 1;
+        |>| VERDICT |<|
+          spare[i] = list[left];
+          left += 1;
+        |>|
+      |>|
+    |>|
+    copy(spare, list);
+    size *= 2;
+  |>|
+|>|
+
+?? Puts anything in order. isFirst tells for two items whether a comes before b.
+QUEST sortBy<T>(T list[], QUEST<FATE> isFirst(T a, T b)) |<|
+  T spare[] = part(list, 0, MEASURE(list));
+  GOLD size = 1;
+  ?? The same way as sort
+  PROPHECY (size < MEASURE(list)) |<|
+    CHRONO (GOLD start PAST 0 FUTURE MEASURE(list) - 1 DAY 2 * size) |<|
+      GOLD left = start;
+      GOLD right = start + size;
+      GOLD middle = LEAST(right, MEASURE(list));
+      GOLD end = LEAST(right + size, MEASURE(list));
+      CHRONO (GOLD i PAST start FUTURE end - 1) |<|
+        FATE takeRight = left >= middle;
+        TRIAL (left < middle AND right < end) |<|
+          takeRight = isFirst(list[right], list[left]);
+        |>|
+        TRIAL (takeRight) |<|
+          spare[i] = list[right];
+          right += 1;
+        |>| VERDICT |<|
+          spare[i] = list[left];
+          left += 1;
+        |>|
+      |>|
+    |>|
+    copy(spare, list);
+    size *= 2;
+  |>|
+|>|
+
+QUEST copy<T>(T from[], T to[]) |<|
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(from) - 1) |<|
+    to[i] = from[i];
+  |>|
+|>|
+
+?? Lets two items change places.
+QUEST swap<T>(T list[], GOLD a, GOLD b) |<|
+  T keep = list[a];
+  list[a] = list[b];
+  list[b] = keep;
+|>|
+
+?? The last one becomes the first.
+QUEST reverse<T>(T list[]) |<|
+  GOLD last = MEASURE(list) - 1;
+  CHRONO (GOLD i PAST 0 FUTURE last / 2) |<|
+    TRIAL (i < last - i) |<|
+      swap(list, i, last - i);
+    |>|
+  |>|
+|>|
+
+?? Where this item is for the first time, or -1 when it isn't in there.
+QUEST find<T>(T list[], T item) REWARD GOLD |<|
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(list) - 1) |<|
+    TRIAL (list[i] == item) |<|
+      BESTOW i;
+    |>|
+  |>|
+  BESTOW -1;
+|>|
+
+?? Is this item in there?
+QUEST contains<T>(T list[], T item) REWARD FATE |<|
+  BESTOW find(list, item) >= 0;
+|>|
+
+?? A new array with one more item at the end.
+QUEST add<T>(T list[], T item) REWARD T[] |<|
+  T bigger[MEASURE(list) + 1];
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(list) - 1) |<|
+    bigger[i] = list[i];
+  |>|
+  bigger[MEASURE(list)] = item;
+  BESTOW bigger;
+|>|
+
+?? A new array without the item at this place.
+QUEST without<T>(T list[], GOLD place) REWARD T[] |<|
+  T smaller[MEASURE(list) - 1];
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(smaller) - 1) |<|
+    GOLD skipped = 0;
+    TRIAL (i >= place) |<|
+      skipped = 1;
+    |>|
+    smaller[i] = list[i + skipped];
+  |>|
+  BESTOW smaller;
+|>|
+
+?? A new array of so many items, from this place on.
+QUEST part<T>(T list[], GOLD start, GOLD size) REWARD T[] |<|
+  T items[size];
+  CHRONO (GOLD i PAST 0 FUTURE size - 1) |<|
+    items[i] = list[start + i];
+  |>|
+  BESTOW items;
+|>|
+
+?? A new array with what the QUEST makes of every item.
+QUEST change<T, U>(T list[], QUEST<U> how(T item)) REWARD U[] |<|
+  U changed[MEASURE(list)];
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(list) - 1) |<|
+    changed[i] = how(list[i]);
+  |>|
+  BESTOW changed;
+|>|
+
+?? A new array with only the items that the QUEST is BLESSED for.
+QUEST keep<T>(T list[], QUEST<FATE> wanted(T item)) REWARD T[] |<|
+  T kept[MEASURE(list)];
+  GOLD size;
+  HERMES (T item IN list) |<|
+    TRIAL (wanted(item)) |<|
+      kept[size] = item;
+      size += 1;
+    |>|
+  |>|
+  BESTOW part(kept, 0, size);
+|>|

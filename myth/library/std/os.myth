@@ -1,0 +1,14 @@
+?? The computer that the program runs on.
+
+?? "windows", "macos" or "linux".
+QUEST name() REWARD SONG;
+
+?? The folder that you run the program from. std.files starts there.
+QUEST folder() REWARD SONG;
+
+?? A setting of the computer, like "PATH". Empty when there is none. Settings can
+?? have secrets in them, so this needs: myth hello.myth --run --trust
+QUEST variable(SONG name) REWARD SONG;
+
+?? Ends the program, and tells why.
+QUEST stop(SONG why);

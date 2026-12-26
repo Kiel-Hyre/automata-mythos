@@ -1,0 +1,41 @@
+?? A library of your own, for games with dice. It is a file like any other, in a
+?? folder named tools. Another file gets it with SUMMON "tools.dice"; and calls
+?? what is in it with the whole name: tools.dice.roll(2)
+
+SUMMON "std.list" AS list;
+SUMMON "std.random" AS random;
+SUMMON "std.string" AS string;
+
+?? Throws this many dice.
+QUEST roll(GOLD count) REWARD GOLD[] |<|
+  GOLD dice[count];
+  CHRONO (GOLD i PAST 0 FUTURE count - 1) |<|
+    dice[i] = random.number(1, 6);
+  |>|
+  BESTOW dice;
+|>|
+
+QUEST drawOne(GOLD die) REWARD SONG |<|
+  BESTOW "[" + die + "]";
+|>|
+
+?? The dice as text, like [2] [5].
+QUEST draw(GOLD dice[]) REWARD SONG |<|
+  BESTOW string.join(list.change(dice, drawOne), " ");
+|>|
+
+?? All dice added up, and twice as much when they are the same.
+QUEST points(GOLD dice[]) REWARD GOLD |<|
+  GOLD sum;
+  FATE same = BLESSED;
+  HERMES (GOLD die IN dice) |<|
+    sum += die;
+    TRIAL (die != dice[0]) |<|
+      same = CURSED;
+    |>|
+  |>|
+  TRIAL (same) |<|
+    BESTOW sum * 2;
+  |>|
+  BESTOW sum;
+|>|

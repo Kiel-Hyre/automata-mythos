@@ -1,0 +1,50 @@
+?? Ask something of other computers, at an address like "https://example.com".
+?? The program waits for the answer. When none comes, or the answer is an error
+?? such as 404, the program stops. Look at status first if that can happen.
+
+SUMMON "basics";
+SUMMON "std.string" AS string;
+
+?? The text that is at this address.
+QUEST get(SONG address) REWARD SONG;
+
+?? Sends a text to this address, and gives the answer.
+QUEST post(SONG address, SONG text) REWARD SONG;
+
+?? How a get would go: 200 when all is well, 404 when there is nothing there, and
+?? 0 when nobody answers.
+QUEST status(SONG address) REWARD GOLD;
+
+?? A text that can be a part of an address: "New York" becomes "New%20York".
+QUEST encode(SONG text) REWARD SONG |<|
+  SONG all[] = string.characters(text);
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(all) - 1) |<|
+    all[i] = encodeOne(all[i]);
+  |>|
+  BESTOW string.join(all, "");
+|>|
+
+QUEST encodeOne(SONG one) REWARD SONG |<|
+  GOLD at = string.code(one);
+  TRIAL (one >= "a" AND one <= "z" OR one >= "A" AND one <= "Z" OR one >= "0" AND one <= "9"
+    OR one == "-" OR one == "." OR one == "_" OR one == "~") |<|
+    BESTOW one;
+  |>|
+  TRIAL (at < 128) |<|
+    BESTOW byte(at);
+  |>|
+  ?? The other ones are more than one byte, with 6 bits in each after the first
+  TRIAL (at < 2048) |<|
+    BESTOW byte(192 + at / 64) + byte(128 + at % 64);
+  |>|
+  SONG end = byte(128 + at / 64 % 64) + byte(128 + at % 64);
+  TRIAL (at < 65536) |<|
+    BESTOW byte(224 + at / 4096) + end;
+  |>|
+  BESTOW byte(240 + at / 262144) + byte(128 + at / 4096 % 64) + end;
+|>|
+
+QUEST byte(GOLD number) REWARD SONG |<|
+  SONG digits = "0123456789ABCDEF";
+  BESTOW "%" + digits[number / 16] + digits[number % 16];
+|>|

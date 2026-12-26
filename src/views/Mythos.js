@@ -13,7 +13,12 @@ import {
   suggestWhileTyping,
   toAnnotation
 } from "@/editor";
-import { hasOlympus, mainFile, summonedBy } from "@/editor/words.mjs";
+import {
+  hasOlympus,
+  mainFile,
+  pathOf,
+  summonedBy
+} from "@/editor/words.mjs";
 import {
   EXAMPLES,
   KEY,
@@ -23,13 +28,16 @@ import {
   storeFiles,
   toFile
 } from "@/files";
-import { Program } from "@/runtime/program";
+import { Program } from "@/program";
 import { recall, remember } from "@/storage";
 
 // Tabs, in the order of Mythos.vue
 const TERMINAL = 0;
 const PROBLEMS = 1;
 const GUIDE = 4;
+
+const SAVED = "saved"; // files that programs made, by name
+const MAX_SAVED = 1000000; // characters, see LockedComputer in host.py
 
 const DOCUMENTS = [
   { name: "tutorial", title: "First steps" },
@@ -142,6 +150,8 @@ export default {
         }
       },
       ...loadFiles(), // files, openIds and activeId
+      saved: recall(SAVED, {}), // for std.files: {"notes.txt": text}
+      shown: "", // the one of those that is on the screen
       cursor: { line: 1, column: 1 },
 
       showFiles: recall("show-files", window.innerWidth > 800),
@@ -206,34 +216,37 @@ export default {
       const same = this.files.find(file => file.name === name);
       if (!same || same === this.renamed) return "";
       return same.isLibrary
-        ? `${name}.myth is part of Mythos itself`
-        : `There already is a ${name}.myth`;
+        ? `${pathOf(name)} is part of Mythos itself`
+        : `There already is a ${pathOf(name)}`;
     }
   },
   methods: {
     suggestWhileTyping,
     hideParameters,
+    pathOf,
 
     /** The text of every file that can be summoned, by name. */
     otherFiles() {
       const others = this.files.filter(file => file !== this.file);
       return Object.fromEntries(others.map(({ name, code }) => [name, code]));
     },
-    /** Send a file to the server, to "compile", "check" or "format" it. */
-    async ask(action, file = this.file) {
+    /** What the server needs to know about a file, and the files around it. */
+    request(file) {
       const others = this.files.filter(
         other => other !== file && !other.isLibrary
       );
+      return {
+        raw_data: file.code,
+        name: file.name,
+        files: Object.fromEntries(others.map(({ name, code }) => [name, code]))
+      };
+    },
+    /** Send a file to the server, to "compile", "check" or "format" it. */
+    async ask(action, file = this.file) {
       try {
         const { data } = await this.axios.post(
           `/api/lexxer/${action}/`,
-          {
-            raw_data: file.code,
-            name: file.name,
-            files: Object.fromEntries(
-              others.map(({ name, code }) => [name, code])
-            )
-          },
+          this.request(file),
           // A request that is refused still explains why in its errors
           { validateStatus: status => status === 200 || status === 400 }
         );
@@ -272,7 +285,7 @@ export default {
       if (this.formatting) return;
       const { file } = this;
       if (file.isLibrary)
-        return this.tell(`${file.name}.myth can't be changed`);
+        return this.tell(`${pathOf(file.name)} can't be changed`);
       const source = file.code;
       this.formatting = true;
       const { errors, data } = await this.ask("format");
@@ -314,9 +327,9 @@ export default {
       return this.build(true);
     },
     /**
-     * Compile on the server, and then maybe run the result in this browser.
-     * The terminal shows the calls that do this, so keep those lines the same
-     * as the code: see ask() and runtime/mythos.mjs.
+     * Compile on the server, and then maybe run it there. The terminal shows
+     * the calls that do this, so keep those lines the same as the code: see
+     * ask(), program.js and views.py.
      */
     async build(willRun) {
       if (this.compiling) return;
@@ -326,18 +339,50 @@ export default {
       this.willRun = willRun;
       this.tab = TERMINAL;
       const main = this.fileToRun();
-      const name = `${main.name}.myth`;
       this.mainName = main.name;
       this.lines = [
-        { kind: "note", text: `Compiling ${name}` },
+        { kind: "note", text: `Compiling ${pathOf(main.name)}` },
         {
           kind: "command",
-          text: "POST /api/lexxer/compile/",
-          detail: "sends your text to the compiler on the server"
+          text: `POST /api/lexxer/${willRun ? "run" : "compile"}/`,
+          detail: `sends your text to the server, to compile ${
+            willRun ? "and run " : ""
+          }it`
         }
       ];
-      const { errors, warnings, data } = await this.ask("compile", main);
-
+      if (!willRun) {
+        const answer = await this.ask("compile", main);
+        if (this.showCompiled(answer)) this.status = "compiled";
+        return;
+      }
+      this.program = new Program({
+        onCompiled: answer => {
+          if (!this.showCompiled(answer)) return;
+          this.status = "running";
+          this.lines.push(
+            { kind: "note", text: `Running ${pathOf(main.name)}` },
+            {
+              kind: "command",
+              text: "node --permission myth/runner/main.mjs",
+              detail: "runs the WebAssembly on the server"
+            }
+          );
+        },
+        onLines: lines => {
+          this.lines = this.lines.concat(Object.freeze(lines));
+        },
+        onOffer: () => {
+          this.status = "waiting";
+        },
+        onEnd: result => {
+          this.keepSaved(result.saved);
+          this.finish(result);
+        }
+      });
+      this.program.start({ ...this.request(main), saved: this.saved });
+    },
+    /** Show what the compiler did. @returns {boolean} whether it worked */
+    showCompiled({ errors, warnings, data }) {
       this.errors = errors;
       this.warnings = warnings;
       if (data) {
@@ -345,31 +390,8 @@ export default {
         this.tokens = Object.freeze(data.lexical);
         this.wat = data.wat || "";
       }
-      if (errors.length) return this.showErrors(errors);
-      if (!willRun) {
-        this.status = "compiled";
-        return;
-      }
-
-      const wasm = Uint8Array.from(atob(data.wasm), char => char.charCodeAt(0));
-      this.lines.push(
-        { kind: "note", text: `Running ${name}` },
-        {
-          kind: "command",
-          text: "WebAssembly.instantiate(wasm, { mythos })",
-          detail: `loads those ${wasm.length} bytes in your browser`
-        },
-        { kind: "command", text: "exports.main()", detail: "starts OLYMPUS" }
-      );
-      this.program = new Program(wasm, {
-        onLines: lines => {
-          this.lines = this.lines.concat(Object.freeze(lines));
-        },
-        onResult: result =>
-          this.finish({ ...result, file: data.files[result.file] })
-      });
-      this.status = "running";
-      this.program.start();
+      if (errors.length) this.showErrors(errors);
+      return !errors.length;
     },
     fileToRun() {
       const files = { ...this.otherFiles(), [this.file.name]: this.code };
@@ -396,7 +418,7 @@ export default {
     withLine({ file, line, message }) {
       if (!line) return message;
       const isMain = file === this.mainName;
-      return `${isMain ? "Line" : `${file}.myth, line`} ${line}: ${message}`;
+      return `${isMain ? "Line" : `${pathOf(file)}, line`} ${line}: ${message}`;
     },
     finish({ type, message, file, line, char_line }) {
       this.status = type;
@@ -416,6 +438,13 @@ export default {
     stop() {
       if (this.program) this.program.stop();
       if (this.running) this.status = "stopped";
+    },
+    /** Take over the files that a program made, changed or removed. */
+    keepSaved(changed = {}) {
+      const all = { ...this.saved, ...changed };
+      this.saved = Object.fromEntries(
+        Object.entries(all).filter(([, text]) => text !== null)
+      );
     },
     clearResults() {
       this.lines = [];
@@ -483,9 +512,20 @@ export default {
         this.show(this.openFiles[index] || this.openFiles[index - 1]);
       }
     },
+    downloadSaved() {
+      const type = "text/plain;charset=utf-8";
+      const [name] = this.shown.split("/").slice(-1);
+      saveAs(new File([this.saved[this.shown]], name, { type }));
+    },
+    removeSaved() {
+      const name = this.shown;
+      if (!confirm(`Delete ${name}? It can't be brought back.`)) return;
+      this.shown = "";
+      this.keepSaved({ [name]: null });
+    },
     remove(file) {
       const maybeLost =
-        `Delete ${file.name}.myth? It can't be brought back, so download it ` +
+        `Delete ${pathOf(file.name)}? It can't be brought back, so download it ` +
         "first if you want to keep it.";
       if (!hasCopy(file) && !confirm(maybeLost)) return;
       if (this.openIds.length > 1) {
@@ -509,12 +549,12 @@ export default {
       // Forget the choice, so the same file can be opened again
       this.$refs.fileUpload.value = "";
       for (const file of files) {
+        const text = await file.text();
         if (!file.name.endsWith(".myth")) {
-          this.tell(`${file.name} is not a .myth file`);
+          this.openText(file.name, text);
           continue;
         }
         const name = this.toName(file.name);
-        const text = await file.text();
         const { code } = toFile("", text);
         const open = this.files.find(other => other.name === name);
         if (!open) {
@@ -523,32 +563,51 @@ export default {
         }
         this.show(open);
         if (open.isLibrary || open.code === code) continue;
-        if (confirm(`There already is a ${name}.myth here. Replace it?`)) {
+        if (confirm(`There already is a ${pathOf(name)} here. Replace it?`)) {
           this.editor.setValue(code);
           open.copy = code;
         }
       }
     },
+    /** Any other file is there for programs to read, with std.files. */
+    openText(name, text) {
+      if (text.includes("\0") || text.length > MAX_SAVED) {
+        return this.tell(`${name} is not a text file, or it is too big`);
+      }
+      const isNew = !(name in this.saved) || this.saved[name] === text;
+      if (!isNew && !confirm(`There already is a ${name} here. Replace it?`)) {
+        return;
+      }
+      this.keepSaved({ [name]: text });
+      this.showFiles = true;
+      this.tell(`Read it with std.files.read("${name}")`);
+    },
     download() {
       const { file } = this;
       const type = "text/plain;charset=utf-8";
-      saveAs(new File([file.code], `${file.name}.myth`, { type }));
+      const [name] = file.name.split(".").slice(-1);
+      saveAs(new File([file.code], `${name}.myth`, { type }));
       file.copy = file.code;
     },
-    /** What someone typed, without what can't be in the name of a file. */
+    /**
+     * What someone typed, without what can't be in the name of a file. One in a
+     * folder has a dot in its name, like SUMMON wants it.
+     */
     toName(text) {
       return text
         .trim()
         .replace(/\.myth$/, "")
-        .replace(/[~"#%&*:<>?/\\{|}]+/g, "")
+        .replace(/[~"#%&*:<>?{|}]+/g, "")
+        .replace(/[\s.]*[/\\.][/\\\s.]*/g, ".")
+        .replace(/^\.|\.$/g, "")
         .trim();
     },
     /** Ask for a new name for a file, or for the name of a new one. */
     askName(file) {
       if (file && file.isLibrary)
-        return this.tell(`${file.name}.myth can't be changed`);
+        return this.tell(`${pathOf(file.name)} can't be changed`);
       this.renamed = file;
-      this.newName = file ? file.name : "";
+      this.newName = file ? file.name.replace(/\./g, "/") : "";
       this.showNaming = true;
     },
     nameFile() {
@@ -657,6 +716,11 @@ export default {
       handler() {
         clearTimeout(this.storing);
         this.storing = setTimeout(this.store, 300);
+      }
+    },
+    saved(saved) {
+      if (!remember(SAVED, saved)) {
+        this.tell("This browser can't keep the files of your programs");
       }
     },
     openIds: "store",

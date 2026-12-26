@@ -1,0 +1,221 @@
+?? More than + - * / % and ^ can do. Angles are in radians, where a full circle
+?? is 2 * PI. LEAST, GREATEST and ABSOLUTE are in basics.
+
+SUMMON "std.os" AS os;
+SUMMON "basics";
+
+?? Half a circle.
+PANDORA SILVER PI = 3.141592653589793;
+
+?? The number that log is about.
+PANDORA SILVER E = 2.718281828459045;
+
+?? The square root.
+QUEST root(SILVER x) REWARD SILVER;
+
+?? The whole number below it: floor(2.7) is 2, and floor(-2.1) is -3.
+QUEST floor(SILVER x) REWARD GOLD;
+
+?? The whole number above it: ceiling(2.1) is 3.
+QUEST ceiling(SILVER x) REWARD GOLD;
+
+?? The nearest whole number. Halves go away from 0.
+QUEST round(SILVER x) REWARD GOLD;
+
+?? How far up a circle goes at this angle, from -1 to 1.
+QUEST sin(SILVER angle) REWARD SILVER |<|
+  BESTOW wave(angle, 0);
+|>|
+
+?? How far to the side a circle goes at this angle, from -1 to 1.
+QUEST cos(SILVER angle) REWARD SILVER |<|
+  BESTOW wave(angle, 1);
+|>|
+
+?? sin divided by cos: how steep a line with this angle is.
+QUEST tan(SILVER angle) REWARD SILVER |<|
+  BESTOW sin(angle) / cos(angle);
+|>|
+
+?? The angle that has this sin.
+QUEST asin(SILVER x) REWARD SILVER |<|
+  BESTOW angle(x, root((1 - x) * (1 + x)));
+|>|
+
+?? The angle that has this cos.
+QUEST acos(SILVER x) REWARD SILVER |<|
+  BESTOW angle(root((1 - x) * (1 + x)), x);
+|>|
+
+?? The angle that has this tan.
+QUEST atan(SILVER x) REWARD SILVER |<|
+  TRIAL (x < 0) |<|
+    BESTOW -atan(-x);
+  |>|
+  ?? Bring it close to 0, where the sum below is right
+  TRIAL (x < 0.4375) |<|
+    BESTOW x - x * atanSum(x);
+  |>|
+  SILVER from = PI / 2;
+  SILVER rest = 0.00000000000000006123233995736766;
+  TRIAL (x < 0.6875) |<|
+    from = 0.4636476090008061;
+    rest = 0.000000000000000022698777452961687;
+    x = (2 * x - 1) / (2 + x);
+  |>| RETRIAL (x < 1.1875) |<|
+    from = PI / 4;
+    rest = 0.00000000000000003061616997868383;
+    x = (x - 1) / (x + 1);
+  |>| RETRIAL (x < 2.4375) |<|
+    from = 0.982793723247329;
+    rest = 0.000000000000000013903311031230998;
+    x = (x - 1.5) / (1 + 1.5 * x);
+  |>| VERDICT |<|
+    x = -1 / x;
+  |>|
+  BESTOW from - (x * atanSum(x) - rest - x);
+|>|
+
+?? The angle of a line from 0, 0 to x, y.
+QUEST angle(SILVER y, SILVER x) REWARD SILVER |<|
+  TRIAL (y < 0) |<|
+    BESTOW -angle(-y, x);
+  |>|
+  TRIAL (y > ABSOLUTE(x)) |<|
+    ?? This way round nothing gets too big, and x can be 0
+    BESTOW PI / 2 - atan(x / y);
+  |>|
+  TRIAL (x > 0) |<|
+    BESTOW atan(y / x);
+  |>|
+  TRIAL (x < 0) |<|
+    BESTOW PI - atan(y / -x);
+  |>|
+  BESTOW 0;
+|>|
+
+?? The power of E that gives x.
+QUEST log(SILVER x) REWARD SILVER |<|
+  TRIAL (x <= 0) |<|
+    os.stop("Only a number above 0 has a log, and this is " + x);
+  |>|
+  ?? Halve or double it until it is close to 1, and count how often
+  SILVER times;
+  PROPHECY (x >= BIG) |<|
+    x /= BIG;
+    times += 32;
+  |>|
+  PROPHECY (x < 1 / BIG) |<|
+    x *= BIG;
+    times -= 32;
+  |>|
+  PROPHECY (x > 1.4142135623730951) |<|
+    x /= 2;
+    times += 1;
+  |>|
+  PROPHECY (x < 0.7071067811865476) |<|
+    x *= 2;
+    times -= 1;
+  |>|
+  x -= 1;
+  SILVER s = x / (2 + x);
+  SILVER z = s * s;
+  SILVER sum = z * (0.6666666666666735 + z * (0.3999999999940942 + z * (0.2857142874366239
+        + z * (0.22222198432149784 + z * (0.1818357216161805 + z * (0.15313837699209373
+              + z * 0.14798198605116586))))));
+  SILVER half = x * x / 2;
+  BESTOW times * 0.6931471803691238 - (half - (s * (half + sum) + times * 0.00000000019082149292705877) - x);
+|>|
+
+?? The power of 10 that gives x.
+QUEST log10(SILVER x) REWARD SILVER |<|
+  SILVER power = log(x) / 2.302585092994046;
+  ?? 1000 is 10 ^ 3 and not 10 ^ 2.9999999999999996
+  SILVER whole = SILVER(round(power));
+  TRIAL (ABSOLUTE(power - whole) < 0.000000001 AND 10.0 ^ whole == x) |<|
+    BESTOW whole;
+  |>|
+  BESTOW power;
+|>|
+
+?? From radians to degrees.
+QUEST degrees(SILVER angle) REWARD SILVER |<|
+  BESTOW angle * 180 / PI;
+|>|
+
+?? From degrees to radians.
+QUEST radians(SILVER angle) REWARD SILVER |<|
+  BESTOW angle * PI / 180;
+|>|
+
+?? The biggest number that divides both.
+QUEST divisor(GOLD a, GOLD b) REWARD GOLD |<|
+  PROPHECY (b != 0) |<|
+    GOLD rest = a % b;
+    a = b;
+    b = rest;
+  |>|
+  TRIAL (a < 0) |<|
+    BESTOW -a;
+  |>|
+  BESTOW a;
+|>|
+
+?? Can only 1 and the number itself divide it?
+QUEST prime(GOLD n) REWARD FATE |<|
+  TRIAL (n < 2) |<|
+    BESTOW CURSED;
+  |>|
+  TRIAL (n % 2 == 0) |<|
+    BESTOW n == 2;
+  |>|
+  GOLD by = 3;
+  PROPHECY (by <= n / by) |<|
+    TRIAL (n % by == 0) |<|
+      BESTOW CURSED;
+    |>|
+    by += 2;
+  |>|
+  BESTOW BLESSED;
+|>|
+
+PANDORA SILVER BIG = 4294967296.0;
+
+?* Has sin for turn 0 and cos for turn 1, a quarter of a circle further *?
+QUEST wave(SILVER angle, GOLD turn) REWARD SILVER |<|
+  TRIAL (ABSOLUTE(angle) > 1000000.0) |<|
+    os.stop("An angle of " + angle + " is too big to be exact. A full circle is 2 * PI");
+  |>|
+  ?? What is left after the quarters is close to 0, where the sums are right.
+  ?? The two numbers are PI / 2 in two parts, for more decimals than fit in one
+  GOLD quarters = round(angle * 2 / PI);
+  SILVER most = angle - quarters * 1.5707963267341256;
+  SILVER less = quarters * 0.00000000006077100506506192;
+  SILVER x = most - less;
+  SILVER rest = most - x - less;
+  SILVER z = x * x;
+  SILVER answer;
+  GOLD place = ((quarters + turn) % 4 + 4) % 4;
+  TRIAL (place % 2 == 0) |<|
+    SILVER sum = 0.00833333333332249 + z * (-0.0001984126982985795 + z * (0.0000027557313707070068
+        + z * (-0.000000025050760253406863 + z * 0.00000000015896909952115501)));
+    answer = x - (z * (rest / 2 - z * x * sum) - rest + z * x * 0.16666666666666632);
+  |>| VERDICT |<|
+    SILVER sum = z * (0.0416666666666666 + z * (-0.001388888888887411 + z * (0.00002480158728947673
+          + z * (-0.00000027557314351390663 + z * (0.0000000020875723212981748 + z * -0.000000000011359647557788195)))));
+    SILVER start = 1 - z / 2;
+    answer = start + (1 - start - z / 2 + (z * sum - x * rest));
+  |>|
+  TRIAL (place >= 2) |<|
+    BESTOW -answer;
+  |>|
+  BESTOW answer;
+|>|
+
+QUEST atanSum(SILVER x) REWARD SILVER |<|
+  SILVER z = x * x;
+  BESTOW z * (0.3333333333333293 + z * (-0.19999999999876483 + z * (0.14285714272503466
+        + z * (-0.11111110405462356 + z * (0.09090887133436507 + z * (-0.0769187620504483
+              + z * (0.06661073137387531 + z * (-0.058335701337905735 + z * (0.049768779946159324
+                    + z * (-0.036531572744216916 + z * 0.016285820115365782))))))))));
+|>|

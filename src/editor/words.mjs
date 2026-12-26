@@ -88,16 +88,16 @@ export const PARENTHESES = {
 };
 
 const TYPES = ["GOLD", "SILVER", "SONG", "FATE"];
-const STRING_OR_COMMENT = /"(?:[^"\\\n]|\\.)*"?|\?\?.*/g;
+const STRING_OR_COMMENT = /"(?:[^"\\\n]|\\.)*"?|\?\*[^]*?(?:\*\?|$)|\?\?.*/g;
 const CHEST = /\bCHEST\s+(\w+)\s*\|<\|([^|]*)(?:\|>\|)?/g;
 const SUMMON = /\bSUMMON\s+"([^"\n]*)"(?:\s+AS\s+(\w+))?/g;
 // A parameter that is a QUEST has its own ( ) in there
-const QUEST = /((?:^[ \t]*\?\?.*\n)*)[ \t]*\bQUEST\s+(\w+)\s*(?:<[^<>|;]*>\s*)?\(((?:[^()]|\([^()]*\))*)\)/gm;
+const QUEST = /((?:^[ \t]*(?:\?\?.*|\?\*[^]*?\*\?[ \t]*)\n)*)[ \t]*\bQUEST\s+(\w+)\s*(?:<[^<>|;]*>\s*)?\(((?:[^()]|\([^()]*\))*)\)/gm;
 const PARAMETER = /(?:[^(),]|\([^()]*\))+/g;
 // QUEST yow = x; but not QUEST yow = x(1);
 // The names between the < > of QUEST show<T>(T x), which can be any type
 const GENERICS = /\bQUEST\s+\w+\s*<([\w\s,]*)>\s*\(/g;
-const KEPT = /\bQUEST\s+(\w+)\s*=\s*(\w+(?:\.\w+)?)\s*(?=[;,])/g;
+const KEPT = /\bQUEST\s+(\w+)\s*=\s*(\w+(?:\.\w+)*)\s*(?=[;,])/g;
 
 const all = (pattern, text) => [...text.matchAll(pattern)];
 
@@ -107,14 +107,23 @@ const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 /** Same length, but nothing in strings and comments looks like code. */
 const mask = source =>
-  source.replace(STRING_OR_COMMENT, match => " ".repeat(match.length));
+  source.replace(STRING_OR_COMMENT, match => match.replace(/[^\n]/g, " "));
 
-/** Every SUMMON of a program, with the short name when it has an AS. */
+const withoutComments = source =>
+  source.replace(STRING_OR_COMMENT, match => (match[0] === '"' ? match : " "));
+
+/** monsters.sea is the file monsters/sea.myth */
+export const pathOf = name => `${name.replace(/\./g, "/")}.myth`;
+
+/**
+ * Every SUMMON of a program, and what goes before the dot: the a of a.hit, or
+ * the whole name of a file in a folder, like the std.files of std.files.read.
+ */
 const summonsIn = source =>
-  all(SUMMON, source.replace(/\?\?.*/g, "")).map(([, name, alias]) => ({
-    name: name.replace(/\.myth$/, ""),
-    alias
-  }));
+  all(SUMMON, withoutComments(source)).map(([, text, short]) => {
+    const name = text.replace(/\.myth$/, "").replace(/[/\\]+/g, ".");
+    return { name, alias: short || (name.includes(".") ? name : undefined) };
+  });
 
 /** The names of the files that a program asks for. */
 export const summonedBy = source => summonsIn(source).map(({ name }) => name);
@@ -158,7 +167,7 @@ const flatten = code =>
 function declaredBy(statement, types) {
   const [, type, names] =
     flatten(statement).match(
-      /^\s*(?:PANDORA\s+)?(\w+(?:\.\w+)?)\s+(\w[^]*)$/
+      /^\s*(?:PANDORA\s+)?(\w+(?:\.\w+)*)\s+(\w[^]*)$/
     ) || [];
   if (!types.includes(type)) return [];
   return names.split(",").flatMap(name => name.match(/\w+/) || []);
@@ -190,9 +199,11 @@ function questsIn(source) {
     }
     quests[name] = {
       parameters,
+      // Only the last one, when there is something in ?* *? above it
       detail: comment
+        .slice(Math.max(0, comment.lastIndexOf("?*")))
         .split("\n")
-        .map(line => line.replace(/^\s*\?\?\s*/, ""))
+        .map(line => line.replace(/^\s*(?:\?[?*])?\s*|\s*\*\?\s*$/g, ""))
         .join(" ")
         .trim()
     };
@@ -276,6 +287,15 @@ function addKept(source, found) {
 function offeredBy(name, files) {
   const offered = declarationsIn(files[name], true);
   offered.quests = questsIn(files[name]);
+  if (name.startsWith("std.")) {
+    // What has no ?? comment there is only for the file itself
+    const lines = all(/^\?\?.*\n(\w.*)/gm, files[name]).map(([, line]) => line);
+    for (const word of Object.keys(offered.names)) {
+      if (lines.some(line => new RegExp(`\\b${word}\\b`).test(line))) continue;
+      delete offered.names[word];
+      delete offered.quests[word];
+    }
+  }
   offered.fieldQuests = empty();
   addKept(files[name], offered);
   if (name === "basics") {
@@ -295,6 +315,10 @@ function everythingIn(source, files) {
     aliases: empty(), // the names behind each short name
     types: [...TYPES]
   };
+  for (const name of Object.keys(files)) {
+    const [folder, ...others] = name.split(".");
+    if (others.length) found.names[folder] = "folder with files to SUMMON";
+  }
   for (const { name, alias } of summonsIn(source)) {
     if (!has(files, name)) continue;
     const { names, fields, types, quests, fieldQuests } = offeredBy(
@@ -303,7 +327,7 @@ function everythingIn(source, files) {
     );
     const start = alias ? `${alias}.` : "";
     const target = alias ? (found.aliases[alias] = empty()) : found.names;
-    if (alias) found.names[alias] = `short for ${name}.myth`;
+    if (alias && alias !== name) found.names[alias] = `short for ${pathOf(name)}`;
     for (const [word, kind] of Object.entries(names)) {
       target[word] = `${kind} in ${name}`;
     }
@@ -346,8 +370,34 @@ function fromOtherFiles(typed, source, files, known) {
       .filter(text => !(text in known))
       .filter(text => text.toLowerCase().startsWith(typed.toLowerCase()))
       .sort()
-      .map(text => ({ text, detail: `adds SUMMON "${summon}"`, summon }));
+      .map(text => ({
+        text: summon.includes(".") ? `${summon}.${text}` : text,
+        detail: `adds SUMMON "${summon}"`,
+        summon
+      }));
   });
+}
+
+/** What can come after std. or std.files. */
+function behindDot(path, typed, source, files, aliases) {
+  if (aliases[path]) return startingWith(typed, aliases[path]);
+  const inside = Object.keys(files).filter(name => name.startsWith(`${path}.`));
+  if (inside.length) {
+    const next = name => name.slice(path.length + 1).split(".")[0];
+    return startingWith(
+      typed,
+      Object.fromEntries(inside.map(name => [next(name), pathOf(name)]))
+    );
+  }
+  // In a folder, but there is no SUMMON for it yet
+  if (path.includes(".") && notSummoned(source, files).includes(path)) {
+    return startingWith(typed, offeredBy(path, files).names).map(option => ({
+      ...option,
+      detail: `adds SUMMON "${path}"`,
+      summon: path
+    }));
+  }
+  return null;
 }
 
 /** The line where one more SUMMON goes: below the others, or at the top. */
@@ -377,7 +427,7 @@ export function suggest(before, after, files = {}) {
   const line = before.slice(before.lastIndexOf("\n") + 1);
   const [, file] = line.match(/^\s*SUMMON\s+"([^"]*)$/) || [];
   if (file !== undefined) {
-    const names = Object.keys(files).map(name => [name, `${name}.myth`]);
+    const names = Object.keys(files).map(name => [name, pathOf(name)]);
     return {
       typed: file,
       options: startingWith(file, Object.fromEntries(names))
@@ -387,7 +437,7 @@ export function suggest(before, after, files = {}) {
   const typed = before.match(/\w*$/)[0];
   const nothing = { typed, options: [] };
   const start = before.slice(0, before.length - typed.length);
-  if (/^\d/.test(typed) || inText(line)) return nothing;
+  if (/^\d/.test(typed) || inText(before)) return nothing;
 
   // Leave out the word itself, it isn't finished yet
   const source = `${start} ${after.replace(/^\w*/, "")}`;
@@ -396,9 +446,12 @@ export function suggest(before, after, files = {}) {
   if (code.endsWith(".")) {
     const isNumber = /(?:^|\W)\d+\.$/.test(code);
     if (isNumber) return nothing;
-    const [, alias] = code.match(/(?:^|[^\w.])(\w+)\s*\.$/) || [];
-    const behind = aliases[alias] || fields;
-    return { typed, options: startingWith(typed, behind) };
+    const [, path = ""] =
+      code.match(/(?:^|[^\w.])(\w+(?:\s*\.\s*\w+)*)\s*\.$/) || [];
+    const options =
+      behindDot(path.replace(/\s/g, ""), typed, source, files, aliases) ||
+      startingWith(typed, fields);
+    return { typed, options };
   }
   // Someone is making up a new name here
   const isNew = new RegExp(`\\b(?:${types.join("|")}|CHEST|QUEST|AS)$`).test(
@@ -415,11 +468,11 @@ export function suggest(before, after, files = {}) {
   };
 }
 
-/** Is the end of this line inside a string or a comment? */
-function inText(line) {
-  const last = all(STRING_OR_COMMENT, line).pop();
-  if (!last || last.index + last[0].length < line.length) return false;
-  return last[0].startsWith("??") || !/^"(?:[^"\\]|\\.)*"$/.test(last[0]);
+/** Is the end of this inside a string or a comment? */
+function inText(before) {
+  const last = all(STRING_OR_COMMENT, before).pop();
+  if (!last || last.index + last[0].length < before.length) return false;
+  return !/^(?:"(?:[^"\\]|\\.)*"|\?\*[^]*\*\?)$/.test(last[0]);
 }
 
 /**
@@ -445,7 +498,7 @@ export function parameterHelp(before, after, files = {}) {
   if (open < 0 || code[open] !== "(") return null;
   const [, isDeclared, base, name] =
     withoutGives(code.slice(0, open)).match(
-      /(QUEST\s+)?(?:(\w+)\s*\.\s*)?(\w+)\s*$/
+      /(QUEST\s+)?(?:(\w+(?:\s*\.\s*\w+)*)\s*\.\s*)?(\w+)\s*$/
     ) || [];
   if (!name || isDeclared) return null;
   const start = code.slice(0, open).lastIndexOf(name);
@@ -456,7 +509,7 @@ export function parameterHelp(before, after, files = {}) {
   }
   const { quests, fieldQuests } = everythingIn(`${before} ${after}`, files);
   const quest = base
-    ? quests[`${base}.${name}`] || fieldQuests[name]
+    ? quests[`${base.replace(/\s/g, "")}.${name}`] || fieldQuests[name]
     : quests[name];
   return quest ? { name, ...quest, active, start } : null;
 }

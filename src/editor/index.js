@@ -35,10 +35,14 @@ CodeMirror.defineSimpleMode("mythos", {
     { regex: new RegExp(`(?:${ATOMS.join("|")})\\b`), token: "atom" },
     { regex: /[-]?(?:\d+\.?\d*)/i, token: "number" },
     { regex: /\?\?.*/, token: "comment" },
+    { regex: /\?\*/, token: "comment", next: "comment" },
     { regex: /[-+/*%^=<>!]+/, token: "operator" },
     { regex: /[a-z_0-9A-Z$]+[\w$]*/, token: "variable" }
   ],
-  comment: [{ regex: /.*/, token: "comment" }],
+  comment: [
+    { regex: /.*?\*\?/, token: "comment", next: "start" },
+    { regex: /.*/, token: "comment" }
+  ],
   meta: { dontIndentStates: ["comment"], lineComment: "??" }
 });
 

@@ -1,0 +1,29 @@
+?? Luck. These give something else every time.
+
+SUMMON "basics";
+
+?? A whole number from low to high, and both can come up. A die is number(1, 6).
+QUEST number(GOLD low, GOLD high) REWARD GOLD;
+
+?? A number from 0 up to 1.
+QUEST chance() REWARD SILVER;
+
+?? BLESSED half of the time.
+QUEST coin() REWARD FATE |<|
+  BESTOW number(0, 1) == 1;
+|>|
+
+?? One of the items.
+QUEST pick<T>(T list[]) REWARD T |<|
+  BESTOW list[number(0, MEASURE(list) - 1)];
+|>|
+
+?? Puts the items in another order.
+QUEST shuffle<T>(T list[]) |<|
+  CHRONO (GOLD last PAST MEASURE(list) - 1 FUTURE 1 DAY -1) |<|
+    GOLD other = number(0, last);
+    T keep = list[last];
+    list[last] = list[other];
+    list[other] = keep;
+  |>|
+|>|
