@@ -131,6 +131,7 @@
         <section slot="second" class="pane" aria-label="Results">
           <div class="pane-bar">
             <v-tabs
+              ref="tabs"
               v-model="tab"
               class="pane-tabs"
               height="40"

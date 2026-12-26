@@ -37,8 +37,8 @@ program that summons it runs instead. The terminal shows each
 When a program asks for something with `OFFER`, type your answer below its
 output and press Enter. **Stop** ends a program that is still running.
 
-The other tabs show the **Problems** in all files, the **Tokens** that the
-compiler found, and the **WebAssembly** that it made.
+The other tabs show the **Problems** in this file and in what it summons, the
+**Tokens** that the compiler found, and the **WebAssembly** that it made.
 
 ## Format
 

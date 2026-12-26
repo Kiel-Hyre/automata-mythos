@@ -557,6 +557,10 @@ export default {
     }
   },
   watch: {
+    // The number behind Problems makes that tab wider, so move its line along
+    "problems.length"() {
+      this.$nextTick(() => this.$refs.tabs.callSlider());
+    },
     files: {
       deep: true,
       handler() {

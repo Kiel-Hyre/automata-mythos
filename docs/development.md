@@ -26,8 +26,8 @@ cp development.env .env
 yarn
 ```
 
-If Git or Yarn says that a file name is too long on Windows, move the project
-to a shorter path, such as `C:\code\automata-mythos`.
+On Windows, Git, Yarn and `venv` can fail when the project is in a very deep
+folder. Move it to a shorter path, such as `C:\code\automata-mythos`.
 
 ## Run it
 
