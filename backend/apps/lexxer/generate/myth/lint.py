@@ -79,7 +79,7 @@ class Linter:
                 break
 
     def lint_ExprStatement(self, node):
-        if not isinstance(node.value, n.Call):
+        if not isinstance(node.value, n.Call) or node.value.name == 'GEMINI':
             tip = ". Did you mean '='?" if getattr(node.value, 'op', '') == '==' else ''
             self.warn(node, f'This value is not used for anything{tip}')
 

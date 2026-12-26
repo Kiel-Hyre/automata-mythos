@@ -170,9 +170,16 @@ class MythSyntax:
 
     def p_variable_array_auto(self, p):
         '''variable : ID OPBRACK CLBRACK ASSIGN arrayLiteral
-                    | ID OPBRACK CLBRACK dims ASSIGN arrayLiteral'''
+                    | ID OPBRACK CLBRACK dims ASSIGN arrayLiteral
+                    | ID OPBRACK CLBRACK ASSIGN expression
+                    | ID OPBRACK CLBRACK brackets ASSIGN expression'''
         p[0] = n.Var(*self.at(p, 1), p[1],
             [None] + (p[4] if len(p) == 7 else []), p[len(p) - 1])
+
+    def p_brackets(self, p):
+        '''brackets : brackets OPBRACK CLBRACK
+                    | OPBRACK CLBRACK'''
+        p[0] = p[1] + [None] if len(p) == 4 else [None]
 
     def p_dims(self, p):
         '''dims : dims OPBRACK expression CLBRACK
@@ -375,7 +382,8 @@ class MythSyntax:
         '''place : GOLD OPPAR expression CLPAR
                  | SILVER OPPAR expression CLPAR
                  | SONG OPPAR expression CLPAR
-                 | FATE OPPAR expression CLPAR'''
+                 | FATE OPPAR expression CLPAR
+                 | GEMINI OPPAR expression CLPAR'''
         p[0] = n.Call(*self.at(p, 1), p[1], [p[3]])
 
     def p_place_index(self, p):
@@ -463,6 +471,9 @@ class MythSyntax:
             return f'Expected a name but found {token.value!r}{reserved}'
         if wanted == {'OPCOLUMN'}:
             return f"Expected '|<|' to open a block but found {token.value!r}"
+        if wanted == {'OPCURL'}:
+            return ("With a size, the values go in { }. To use another array, leave "
+                    'the size out: GOLD a[] = other;')
         if wanted == {'OPPAR'}:
             return f"Expected '(' but found {token.value!r}"
         return f'Unexpected {token.value!r}'

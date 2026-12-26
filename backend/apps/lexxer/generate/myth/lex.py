@@ -17,6 +17,7 @@ reserved_words = {
     "ECHO": 'ECHO',
     "FATE": 'FATE',
     "FUTURE": 'FUTURE',
+    "GEMINI": 'GEMINI',
     "GOLD": 'GOLD',
     "HEAD": 'HEAD',
     "HERMES": 'HERMES',

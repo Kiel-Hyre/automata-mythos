@@ -111,6 +111,23 @@ class MemoryTests(RunTestCase):
             ECHO(sum + " " + wrong);
             '''), '225000750000 0')
 
+    def test_a_million_twins(self):
+        self.assertPrints('CHEST Node |<| GOLD value; Node next = NONE; Node back = NONE; |>|\n' + olympus('''
+            Node first; Node last = first;
+            CHRONO (GOLD i PAST 1 FUTURE 1000000) |<|
+              Node node; node.value = i; node.back = last; last.next = node; last = node;
+            |>|
+            Node other = GEMINI(first); GOLD sum; GOLD wrong;
+            PROPHECY (other.next != NONE) |<|
+              TRIAL (other.next.back != other) |<| wrong += 1; |>|
+              other = other.next; sum += other.value;
+            |>|
+            ECHO(sum + " " + wrong); ECHO(other == last);
+            GOLD big[1000000]; GOLD copy[0];
+            CHRONO (GOLD i PAST 1 FUTURE 100) |<| big[i] = i; copy = GEMINI(big); |>|
+            ECHO(copy[100] + copy[99]);
+            '''), '500000500000 0', 'CURSED', '199')
+
     def test_too_much_that_is_used(self):
         self.assertFails(olympus('SONG s = "x"; CHRONO (GOLD i PAST 1 FUTURE 40) |<| s += s; |>|'),
             'ran out of memory', 0)
@@ -157,11 +174,14 @@ class MemoryTests(RunTestCase):
               SLAIN: ECHO("no"); |>|
             start(); SONG many[2][2] = {{"a" + swap(2), "b" + swap(3)}, {name(4), name(5)}};
             CHRONO (GOLD i PAST 0 FUTURE 1) |<| HERMES (SONG item IN many[i]) |<| swap(2); ECHO(item); |>| |>|
+            start(); ECHO(three(GEMINI(box).name, name(3), GEMINI(words)[1]));
+            start(); Box twin = GEMINI(box); box = NONE; swap(2); ECHO(twin.name + twin.tags[0]);
             Box boxes[3]; swap(2); HERMES (Box b IN boxes) |<| swap(2); ECHO(b.name + b.size); |>|
             '''),
             'text 1name 2new 2', 'old 02x2', 'old 1', 'text 1,name 3,x3', 'y2', 'old 12',
             'text 1name 4', 'BLESSED', 'BLESSED', 'box 2!z1', 'CURSED', 'w', 'old 0', 'old 1', 'yes',
-            'a2', 'b3', 'name 4', 'name 5', 'box 11', 'box 11', 'box 11')
+            'a2', 'b3', 'name 4', 'name 5', 'box 2,name 3,y3', 'box 2',
+            'box 11', 'box 11', 'box 11')
 
     def test_only_when_it_is_needed(self):
         for body, needed in [

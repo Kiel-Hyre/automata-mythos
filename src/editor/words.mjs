@@ -13,6 +13,7 @@ export const WORDS = {
   ECHO: "show a line",
   FATE: "BLESSED or CURSED",
   FUTURE: "where a CHRONO ends",
+  GEMINI: "a full copy",
   GOLD: "whole number",
   HEAD: "one case of a HYDRA",
   HERMES: "repeat for every item",
@@ -76,7 +77,8 @@ export const PARENTHESES = {
   GOLD: ["SONG or number", "Changes it into a whole number."],
   SILVER: ["SONG or number", "Changes it into a number with decimals."],
   SONG: ["any value", "Changes it into text."],
-  FATE: ["SONG", "Changes the text BLESSED or CURSED into a FATE."]
+  FATE: ["SONG", "Changes the text BLESSED or CURSED into a FATE."],
+  GEMINI: ["CHEST or array", "Makes a full copy of it, with everything inside."]
 };
 
 const TYPES = ["GOLD", "SILVER", "SONG", "FATE"];

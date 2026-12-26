@@ -96,6 +96,7 @@ export default {
           items: [
             ["First steps", "tutorial"],
             ["Use several files", "language", "summon-several-files"],
+            ["Copy a CHEST or array", "language", "gemini-a-full-copy"],
             ["Convert values", "language", "from-one-type-to-another"],
             ["Everything in the language", "language"],
             ["The editor", "editor"],

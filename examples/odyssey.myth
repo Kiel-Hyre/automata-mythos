@@ -73,8 +73,11 @@ QUEST island(GOLD day, Sailor crew) REWARD FATE |<|
   BESTOW isSafe;
 |>|
 
-QUEST score(Sailor crew, SONG captain) |<|
+QUEST score(Sailor crew, Sailor before, SONG captain) |<|
   title("The end");
+  ECHO("Who left:");
+  show(before);
+  ECHO("Who came home:");
   show(crew);
 
   GOLD hps[count(crew)];
@@ -154,6 +157,7 @@ OLYMPUS |<|
     ECHO(i + "...");
   |>|
   ECHO("And off you go!");
+  Sailor before = GEMINI(crew);  ?? a full copy, so what happens at sea doesn't change it
 
   FATE isAlive = BLESSED;
   CHRONO (GOLD day PAST 1 FUTURE 4) |<|
@@ -163,7 +167,7 @@ OLYMPUS |<|
     |>|
   |>|
   TRIAL (isAlive) |<|
-    score(crew, captain);
+    score(crew, before, captain);
   |>| VERDICT |<|
     title("The cyclops eats everyone");
     ECHO("Try other weapons");

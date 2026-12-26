@@ -423,6 +423,178 @@ func $has_addresses (param $at i32)
   i32.or
   i32.store
 
+;; GEMINI: copies a block and everything that can be reached from it. While it is
+;; busy, the originals have the bit of $mark, and the free 4 bytes in front of
+;; each of them say where its copy is. So what is there twice is copied once,
+;; and a circle ends. In front of a copy is the next original, which makes a
+;; chain of everything that still has to be looked into. $alloc never collects,
+;; so nothing can disappear halfway.
+func $twin (param $first i32) (result i32) (local $old i32) (local $at i32) (local $end i32)
+  local.get $first
+  global.get $heap_start
+  i32.lt_u
+  if $not_a_block
+    local.get $first
+    return
+  end
+  i32.const 0
+  global.set $last_twin
+  local.get $first
+  call $twin_block
+  drop
+  local.get $first
+  local.set $old
+  block $done
+    loop $next
+      local.get $old
+      i32.eqz
+      br_if $done
+      local.get $old
+      call $before
+      local.set $at
+      local.get $old
+      i32.const 8
+      i32.sub
+      i32.load
+      i32.const 2
+      i32.and
+      if $has_addresses
+        local.get $at
+        local.get $at
+        i32.load
+        i32.const 4
+        i32.mul
+        i32.add
+        local.set $end
+        block $block_done
+          loop $next_address
+            local.get $at
+            local.get $end
+            i32.ge_u
+            br_if $block_done
+            local.get $at
+            local.get $at
+            i32.load offset=8
+            call $twin_block
+            i32.store offset=8
+            local.get $at
+            i32.const 4
+            i32.add
+            local.set $at
+            br $next_address
+          end
+        end
+      end
+      local.get $old
+      call $before
+      call $before
+      local.set $old
+      br $next
+    end
+  end
+  ;; go through the chain once more to take the bits away
+  local.get $first
+  local.set $old
+  block $clean
+    loop $next_bit
+      local.get $old
+      i32.eqz
+      br_if $clean
+      local.get $old
+      i32.const 8
+      i32.sub
+      local.tee $at
+      local.get $at
+      i32.load
+      i32.const 1
+      i32.sub
+      i32.store
+      local.get $old
+      call $before
+      call $before
+      local.set $old
+      br $next_bit
+    end
+  end
+  local.get $first
+  call $before
+
+;; What the free 4 bytes in front of a block say
+func $before (param $at i32) (result i32)
+  local.get $at
+  i32.const 4
+  i32.sub
+  i32.load
+
+;; Where the copy of this block is. Makes it when there is none yet
+func $twin_block (param $old i32) (result i32) (local $size i32) (local $new i32)
+  local.get $old
+  global.get $heap_start
+  i32.lt_u
+  if $not_a_block
+    local.get $old
+    return
+  end
+  local.get $old
+  i32.const 8
+  i32.sub
+  i32.load
+  local.tee $size
+  i32.const 1
+  i32.and
+  if $known
+    local.get $old
+    call $before
+    return
+  end
+  local.get $size
+  i32.const -8
+  i32.and
+  i32.const 8
+  i32.sub
+  call $alloc
+  local.tee $new
+  local.get $old
+  local.get $size
+  i32.const -8
+  i32.and
+  i32.const 8
+  i32.sub
+  memory.copy
+  local.get $new
+  i32.const 8
+  i32.sub
+  local.get $size
+  i32.store
+  local.get $new
+  i32.const 4
+  i32.sub
+  i32.const 0
+  i32.store
+  local.get $old
+  i32.const 8
+  i32.sub
+  local.get $size
+  i32.const 1
+  i32.or
+  i32.store
+  local.get $old
+  i32.const 4
+  i32.sub
+  local.get $new
+  i32.store
+  global.get $last_twin
+  if $not_the_first
+    global.get $last_twin
+    i32.const 4
+    i32.sub
+    local.get $old
+    i32.store
+  end
+  local.get $new
+  global.set $last_twin
+  local.get $new
+
 func $no_memory
   i32.const OUT_OF_MEMORY
   i32.const 0

@@ -317,7 +317,13 @@ class Checker:
                 size.type = GOLD
                 var.dims[0] = size
         elif var.init is not None:
-            var.init = self.convert(var.init, type, var.name)
+            found = self.expr(var.init)
+            depth = str(found).count('[]')
+            if depth and depth != len(var.dims) and str(found).startswith(var.type_name.name + '['):
+                self.error(var, f'This gets a {found} array, so write '
+                    f"{var.type_name.name} {var.name}{'[]' * depth}")
+                return
+            var.init = self.convert(var.init, type, var.name, checked=True)
 
     def check_literal(self, literal, type, dims):
         if not isinstance(type, ArrayType):
@@ -598,6 +604,8 @@ class Checker:
         args = [self.expr(arg) for arg in node.args]
         if node.name in PRIMITIVES:
             return self.conversion(node, PRIMITIVES[node.name], *args)
+        if node.name == 'GEMINI':
+            return self.twin(node, *args)
         for scope in reversed(self.scopes):
             if node.name in scope and node.name not in self.quests:
                 return self.error(node, f'{node.name!r} is not a QUEST')
@@ -628,6 +636,12 @@ class Checker:
             self.error(node.args[0], f"{wanted}(...) converts {', '.join(names[:-1])} or "
                 f'{names[-1]}, not {article(found)}')
         return wanted
+
+    def twin(self, node, found):
+        if found is UNKNOWN or isinstance(found, (ArrayType, ChestType)):
+            return found
+        tip = f'. {found} is always copied, so leave GEMINI out' if found in PRIMITIVES.values() else ''
+        return self.error(node.args[0], f'GEMINI copies a CHEST or an array, not {article(found)}{tip}')
 
     def native(self, node, args):
         """A QUEST of basics.myth that is built into the compiler."""

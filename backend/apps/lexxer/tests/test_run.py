@@ -383,6 +383,75 @@ class ArrayAndChestTests(RunTestCase):
             '''), '9', '4', '1')
 
 
+class GeminiTests(RunTestCase):
+
+    chests = '''
+        CHEST Weapon |<| SONG name = "sword"; |>|
+        CHEST Hero |<|
+          SONG name; GOLD hp = 100; Weapon weapon; Hero friend = NONE; GOLD bag[2]; SILVER speed = 1.5;
+        |>|
+        '''
+
+    def test_a_chest_with_everything_in_it(self):
+        self.assertPrints(self.chests + '''
+            QUEST show(Hero h) |<|
+              ECHO(h.name + " " + h.hp + " " + h.weapon.name + " " + h.bag[0] + h.bag[1] + " " + h.speed);
+            |>|
+            ''' + olympus('''
+            Hero ajax; ajax.name = "Ajax " + 1; ajax.weapon.name = "axe"; ajax.bag[1] = 7;
+            Hero second = GEMINI(ajax);
+            show(second); ECHO(second == ajax); ECHO(second.weapon == ajax.weapon);
+            second.name += "!"; second.hp = 1; second.weapon.name = "bow"; second.bag[1] = 8; second.speed = 2;
+            show(ajax); show(second);
+            ajax.weapon.name = "none"; ajax.bag[0] = 9;
+            show(second);
+            Weapon plain = GEMINI(ajax.weapon); plain.name = "club"; ECHO(ajax.weapon.name + plain.name);
+            '''), 'Ajax 1 100 axe 07 1.5', 'CURSED', 'CURSED', 'Ajax 1 100 axe 07 1.5',
+            'Ajax 1! 1 bow 08 2.0', 'Ajax 1! 1 bow 08 2.0', 'noneclub')
+
+    def test_circles_and_shared_parts_keep_their_shape(self):
+        self.assertPrints(self.chests + olympus('''
+            Hero a, b; a.friend = b; b.friend = a; b.weapon = a.weapon;
+            Hero twin = GEMINI(a);
+            ECHO(twin.friend.friend == twin); ECHO(twin.friend == b); ECHO(twin.weapon == twin.friend.weapon);
+            twin.weapon.name = "both"; ECHO(twin.friend.weapon.name + a.weapon.name);
+            Hero alone; alone.friend = alone; Hero other = GEMINI(alone); ECHO(other.friend == other);
+            Hero third = GEMINI(a); ECHO(third == twin); ECHO(third.weapon.name);
+            Hero twice = GEMINI(GEMINI(a)); ECHO(twice.friend.friend == twice);
+            '''), 'BLESSED', 'CURSED', 'BLESSED', 'bothsword', 'BLESSED', 'CURSED', 'sword', 'BLESSED')
+
+    def test_arrays(self):
+        self.assertPrints(self.chests + olympus('''
+            GOLD a[] = {1, 2, 3}; GOLD b[] = GEMINI(a); GOLD same[] = a;
+            b[0] = 7; same[1] = 8;
+            ECHO(a[0] + " " + a[1] + " " + b[0] + " " + b[1] + " " + MEASURE(b));
+            GOLD grid[2][3]; GOLD copy[][] = GEMINI(grid); copy[1][2] = 5; grid[0] = GEMINI(copy[1]); copy[1][2] = 6;
+            ECHO(grid[1][2] + " " + grid[0][2] + " " + copy[1][2]);
+            SONG words[] = {"a" + 1, "b", ""}; SONG more[] = GEMINI(words); more[0] += "x"; ECHO(words[0] + more[0] + more[1]);
+            Hero party[2]; Hero others[] = GEMINI(party); others[1].hp = 5; ECHO(party[1].hp + " " + others[1].hp);
+            GOLD none[0]; GOLD empty[] = GEMINI(none); ECHO(MEASURE(empty));
+            FATE flags[] = {BLESSED, CURSED, BLESSED}; FATE f[] = GEMINI(flags); f[0] = CURSED; ECHO(flags[0] AND f[2]);
+            SILVER half[] = {0.5}; SILVER h[] = GEMINI(half); h[0] += 1; ECHO(half[0] + h[0]);
+            ''', 'basics'), '1 8 7 2 3', '0 5 6', 'a1a1xb', '100 5', '0', 'BLESSED', '2.0')
+
+    def test_everywhere_a_value_can_be(self):
+        self.assertPrints(self.chests + '''
+            PANDORA GOLD START[] = {5, 6};
+            GOLD board[] = GEMINI(START);
+            Hero nobody = NONE;
+            CHEST Game |<| GOLD tiles[] = GEMINI(START); Hero player = GEMINI(nobody); |>|
+            QUEST hurt(Hero h) REWARD Hero |<| h.hp -= 1; BESTOW h; |>|
+            QUEST sum(GOLD n[]) REWARD GOLD |<| n[0] += n[1]; BESTOW n[0]; |>|
+            ''' + olympus('''
+            board[0] += 1; ECHO(board[0] + " " + START[0]);
+            Game game; game.tiles[1] = 0; ECHO(game.tiles[0] + game.tiles[1] + START[1]); ECHO(game.player == NONE);
+            Hero ajax; ECHO(hurt(GEMINI(ajax)).hp + " " + ajax.hp); ECHO(GEMINI(hurt(ajax)).hp);
+            ECHO(sum(GEMINI(board)) + " " + board[0] + " " + sum(GEMINI(board)));
+            HERMES (GOLD n IN GEMINI(board)) |<| board[1] = 0; ECHO(n); |>|
+            ECHO(GEMINI(ajax).weapon.name);
+            '''), '6 5', '11', 'BLESSED', '99 100', '99', '12 6 12', '6', '6', 'sword')
+
+
 class InputTests(RunTestCase):
 
     def test_offer(self):

@@ -82,6 +82,7 @@ class LintTests(unittest.TestCase):
     def test_values(self):
         self.assertBodyWarnings([
             ('1 + 2;', (2, 3, 'not used for anything')),
+            ('GOLD a[1]; GEMINI(a);', (2, 12, 'not used for anything')),
             ('GOLD x; x == 1;', (2, 11, "Did you mean '='?")),
             ('GOLD x; x = x; ECHO(x);', (2, 11, 'the value it already has')),
             ('ECHO(1 / 0);', (2, 8, 'always divides by zero')),

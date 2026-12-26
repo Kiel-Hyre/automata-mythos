@@ -34,7 +34,7 @@ HEAD(1):ECHO(1);CHOP;
 ?? second
 HEAD(2):SLAIN:ECHO();|>|
 CHRONO(GOLD i PAST 1 FUTURE 3 DAY-1)|<|ECHO(i);|>|
-P p;p . hp=GOLD( "1" );
+P p;p . hp=GOLD( "1" );P q=GEMINI (p);
 GOLD big[]={
 1,?? one
 2
@@ -83,6 +83,7 @@ OLYMPUS |<|
   |>|
   P p;
   p.hp = GOLD("1");
+  P q = GEMINI(p);
   GOLD big[] = {
     1,  ?? one
     2

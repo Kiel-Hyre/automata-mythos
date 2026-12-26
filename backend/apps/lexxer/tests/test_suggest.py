@@ -87,7 +87,7 @@ class SuggestTests(unittest.TestCase):
     def test_other_files(self):
         self.assertSuggests({
             'z': ['zap', 'zeal'],  # not what is inside its blocks, or in titans
-            'G': ['GOLD', 'God', 'gift'],
+            'G': ['GEMINI', 'GOLD', 'God', 'gift'],
             'God g': [], 'x.d': ['domain'], 'M': [],
         }, 'SUMMON "gods"; GOLD gift;\nOLYMPUS |<|\n  ')
         self.assertSuggests({'M': ['MEASURE'], 'SO': ['SONG', 'SORT'], 'T': ['TOTAL', 'TRIAL']},

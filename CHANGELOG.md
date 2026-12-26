@@ -19,6 +19,8 @@ their syntax.
 - `SUMMON "basics";` has `MEASURE`, `LEAST`, `GREATEST`, `ABSOLUTE`, `ROUND`,
   `ROOT`, `TOTAL`, `FIND`, `SORT` and `REPEAT`.
 - `GOLD(x)`, `SILVER(x)`, `SONG(x)` and `FATE(x)` turn a value into another type.
+- `GEMINI(x)` makes a full copy of a `CHEST` or an array.
+- `GOLD b[] = a;` gives an array a second name.
 - Operators have an order: `1 + 2 * 3` is 7.
 - `BESTOW;` without a value, arrays of any depth, and arrays that take their
   size from their values: `GOLD a[] = {1, 2};`

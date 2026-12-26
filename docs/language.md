@@ -13,6 +13,7 @@ Everything Mythos can do, with short examples. If you are new, start with the
 - [QUEST: functions](#quest-functions)
 - [Arrays](#arrays)
 - [CHEST: your own types](#chest-your-own-types)
+- [GEMINI: a full copy](#gemini-a-full-copy)
 - [From one type to another](#from-one-type-to-another)
 - [SUMMON: several files](#summon-several-files)
 - [The basics](#the-basics)
@@ -223,6 +224,7 @@ OLYMPUS |<|
 - Quests can call themselves and each other, in any order.
 - Numbers, `SONG`s and `FATE`s are copied into the quest. Arrays and `CHEST`s
   are shared, so changes the quest makes to them are still there afterwards.
+  Give it a [`GEMINI`](#gemini-a-full-copy) to keep yours as it is.
 
 ## Arrays
 
@@ -231,6 +233,7 @@ GOLD scores[3];                          ?? holds 0 0 0
 GOLD primes[4] = {2, 3, 5};              ?? holds 2 3 5 0
 GOLD odds[] = {1, 3, 5};                 ?? the size comes from the values
 GOLD grid[2][3] = {{1, 2, 3}, {4, 5, 6}};
+GOLD row[] = grid[1];                    ?? another name for that part of grid
 
 scores[0] = primes[2];
 ECHO(scores[0]);                         ?? 5
@@ -282,6 +285,39 @@ CHEST Node |<|
 ```
 
 Check with `node.next != NONE` before using a field that can be `NONE`.
+
+## GEMINI: a full copy
+
+`=` gives a `CHEST` or an array a second name. `GEMINI` makes a second one, with
+its own copy of everything inside. After that, changing one doesn't change the
+other. It is named after the twins Castor and Pollux.
+
+```mythos
+CHEST Hero |<|
+  GOLD hp = 100;
+  GOLD bag[2];
+|>|
+
+OLYMPUS |<|
+  Hero ajax;
+  Hero second = GEMINI(ajax);
+  second.hp = 1;
+  second.bag[0] = 5;
+  ECHO(ajax.hp);                  ?? 100
+  ECHO(ajax.bag[0]);              ?? 0
+
+  GOLD scores[] = {30, 10, 20};
+  GOLD backup[] = GEMINI(scores);
+  scores[0] = 0;
+  ECHO(backup[0]);                ?? 30
+|>|
+```
+
+- It always works, without a `SUMMON`.
+- Numbers, `SONG`s and `FATE`s don't need it: `=` already copies those.
+- The copy of a `PANDORA` can change, the `PANDORA` itself still can't.
+- When two parts lead to the same `CHEST`, they still do in the copy. So a list
+  that goes round in a circle can be copied too.
 
 ## From one type to another
 
@@ -481,11 +517,11 @@ and [the rest goes by itself](#memory).
 | `ECHO` | print | `QUEST` | function |
 | `FATE` | bool | `RETRIAL` | else if |
 | `FUTURE` | to, in a for | `REWARD` | return type |
-| `GOLD` | int | `SILVER` | float |
-| `HEAD` | case | `SKIP` | continue |
-| `HERMES` | for each | `SLAIN` | default |
-| `HYDRA` | switch | `SONG` | string |
-| `IN` | in, in a for each | `STOP` | break, in a loop |
-| | | `SUMMON` | import |
+| `GEMINI` | deep copy | `SILVER` | float |
+| `GOLD` | int | `SKIP` | continue |
+| `HEAD` | case | `SLAIN` | default |
+| `HERMES` | for each | `SONG` | string |
+| `HYDRA` | switch | `STOP` | break, in a loop |
+| `IN` | in, in a for each | `SUMMON` | import |
 | | | `TRIAL` | if |
 | | | `VERDICT` | else |

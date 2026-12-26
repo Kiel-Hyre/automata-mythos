@@ -75,5 +75,8 @@ class ExampleTests(RunTestCase):
         lines = play('Circe', 'BSBS', '3', '2')
         self.assertIn('What an honor, Circe!', lines)
         self.assertIn('That is not one of them', lines)
+        left, home = lines.index('Who left:'), lines.index('Who came home:')
+        self.assertTrue(all('\t100 hp' in line for line in lines[left + 1:home]))
+        self.assertFalse(all('\t100 hp' in line for line in lines[home + 1:home + 4]))
         self.assertIn('Rich: BLESSED, captain: Circe, letters: 5', lines)
         self.assertEqual(play('', '?', '1')[-1], 'Try other weapons')

@@ -69,6 +69,9 @@ class SyntaxErrorTests(ErrorTestCase):
         self.assertBodyErrors([
             ('GOLD = 5;', (2, 6, "Expected a name but found '='")),
             ('GOLD ECHO = 5;', (2, 6, "'ECHO', which is a reserved word")),
+            ('GEMINI();', (2, 8, 'Expected a value')),
+            ('GOLD GEMINI = 5;', (2, 6, "'GEMINI', which is a reserved word")),
+            ('GOLD a[2]; GOLD b[2] = a;', (2, 24, 'leave the size out: GOLD a[] = other;')),
             ('GOLD x = ;', (2, 10, "Expected a value but found ';'")),
             ('ECHO(1 + );', (2, 10, "Expected a value but found ')'")),
             ('GOLD x; x++;', (2, 11, 'Mythos has no ++. Write x += 1; instead')),
@@ -200,6 +203,25 @@ class SemanticErrorTests(ErrorTestCase):
             with self.subTest(body):
                 self.assertErrors(f'QUEST f() REWARD GOLD |<| {body} |>|\n' + olympus(''),
                     (1, 7, 'can reach its end without a BESTOW'))
+
+    def test_gemini(self):
+        self.assertBodyErrors([
+            ('GOLD x = GEMINI(5);', (2, 17, 'GEMINI copies a CHEST or an array, not GOLD. GOLD is always copied, so leave GEMINI out')),
+            ('ECHO(GEMINI(NONE) == NONE);', (2, 13, 'GEMINI copies a CHEST or an array, not NONE')),
+            ('GOLD a[2]; GEMINI(a) = a;', (2, 12, "Can't assign to")),
+        ])
+
+    def test_an_array_from_another_one(self):
+        self.assertBodyErrors([
+            ('GOLD a[2]; GOLD b = a;', (2, 17, 'This gets a GOLD[] array, so write GOLD b[]')),
+            ('GOLD a[2][2]; GOLD b[] = GEMINI(a);', (2, 20, 'so write GOLD b[][]')),
+            ('GOLD a[2]; GOLD b[][] = a;', (2, 17, 'so write GOLD b[]')),
+            ('GOLD a[2]; SONG b[] = a;', (2, 23, 'b needs SONG[] but got GOLD[]')),
+            ('GOLD b[] = 5;', (2, 12, 'b needs GOLD[] but got GOLD')),
+            ('GOLD b[] = b;', (2, 12, "'b' is not declared")),
+            ('PANDORA GOLD a[] = {1}; GOLD b[] = a; b[0] = 2;', (2, 36, "'a' is a PANDORA and can't be changed")),
+        ])
+        self.assertBodyErrors([('PANDORA GOLD a[] = {1}; GOLD b[] = GEMINI(a); b[0] = 2;',)])
 
     def test_a_head_must_end(self):
         needs = 'This HEAD needs CHOP; at its end'

@@ -164,6 +164,14 @@ A mistake here would only show when the collector runs at a bad moment.
 `test_memory.py` therefore runs every test program again with the collector
 running at every chance, and writes over all memory that is given back.
 
+### Copying with GEMINI
+
+`GEMINI(x)` calls `$twin`, which copies a block and then everything the copy
+leads to. It writes in front of each original where its copy is. That way
+something it meets twice is copied once, and a circle comes to an end. It keeps
+its own list of what is left to do instead of calling itself, so a very long
+chain of `CHEST`s is no problem.
+
 The top of `runtime.py` explains how values are laid out in memory.
 
 ## The formatter: `format.py`

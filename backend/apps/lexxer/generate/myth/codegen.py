@@ -17,7 +17,7 @@ from .wasm import Function, Module
 ARITHMETIC = {'+': 'add', '-': 'sub', '*': 'mul', '/': 'div', '%': 'mod', '^': 'pow'}
 # These hand out memory, and so do the makers of CHESTs and arrays
 ALLOCATING = {'$offer', '$song_join', '$song_at', '$song_character', '$gold_to_song',
-    '$silver_to_song', '$new_array', '$new_block'}
+    '$silver_to_song', '$new_array', '$new_block', '$twin'}
 COMPARE = {'==': 'eq', '!=': 'ne', '<': 'lt', '>': 'gt', '<=': 'le', '>=': 'ge'}
 
 
@@ -67,6 +67,7 @@ class CodeGenerator:
             ('$limit', 'i32', 0),
             ('$budget', 'i32', COLLECT_EVERY),
             ('$queue', 'i32', 0),
+            ('$last_twin', 'i32', 0),
             ('$cursor', 'i32', SCRATCH_END),
             ('$stopped', 'i32', 0),
             ('$scale', 'f64', 1.0)]
@@ -313,11 +314,11 @@ class CodeGenerator:
             self.emit('end')
 
     def first_value(self, var, type):
+        if var.init and not isinstance(var.init, n.ArrayLit):
+            self.expr(var.init)
+            return
         if not var.dims:
-            if var.init is None:
-                self.default(type)
-            else:
-                self.expr(var.init)
+            self.default(type)
             return
         for size in var.dims:
             self.expr(size)
@@ -688,6 +689,8 @@ class CodeGenerator:
             self.emit('call', f'$quest_{node.name}')
         elif node.name in PRIMITIVES:
             self.convert(node, node.args[0].type, node.type)
+        elif node.name == 'GEMINI':
+            self.emit('call', '$twin')
         else:
             getattr(self, 'native_' + node.name)(node, node.args[0].type)
 
