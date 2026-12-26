@@ -1,0 +1,1023 @@
+"""
+The WebAssembly functions every compiled Mythos program carries with it.
+
+They are written here in the WebAssembly text format, one instruction per
+line, and read by ``load_runtime``.
+
+How values are kept in memory:
+  SONG   [byte length: i32] [UTF-8 bytes]
+  array  [item count: i32] [4 unused bytes] [items]
+  CHEST  the fields, one after another
+A value of these types is the address of that block. Address 0 holds a zero,
+so it reads as an empty SONG and as an empty array. For a CHEST it means NONE.
+
+Memory is handed out from $heap upwards and is not given back while the
+program runs, except for the temporary text made by ECHO.
+"""
+from .wasm import Function
+
+SCRATCH_END = 96  # numbers are written backwards from here, down to 16
+DATA_START = 96
+
+# Reasons for calling $fail. mythos.mjs has the message for each one.
+FAILURES = {
+    'DIVIDE_BY_ZERO': 1,
+    'OUT_OF_RANGE': 2,
+    'NONE_FIELD': 3,
+    'BAD_SIZE': 4,
+    'OUT_OF_MEMORY': 5,
+    'NEGATIVE_POWER': 6,
+    'NOT_GOLD': 7,
+    'NOT_SILVER': 8,
+    'NOT_FATE': 9,
+    'DAY_ZERO': 10,
+    'TOO_BIG': 11,
+}
+
+IMPORTS = '''
+echo (param $song i32)
+offer (result i32)
+pow (param $a f64) (param $b f64) (result f64)
+fail (param $code i32) (param $line i32) (param $col i32) (param $song i32)
+'''
+
+SOURCE = '''
+func $alloc (param $size i32) (result i32) (local $start i32) (local $end i32)
+  global.get $heap
+  local.set $start
+  local.get $size
+  i32.const 268435456
+  i32.gt_u
+  if $huge
+    call $no_memory
+  end
+  local.get $start
+  local.get $size
+  i32.add
+  i32.const 7
+  i32.add
+  i32.const -8
+  i32.and
+  local.tee $end
+  memory.size
+  i32.const 65536
+  i32.mul
+  i32.gt_u
+  if $full
+    ;; ask for what is needed plus a quarter more, so growing stays rare
+    local.get $end
+    local.get $end
+    i32.const 2
+    i32.shr_u
+    i32.add
+    i32.const 16
+    i32.shr_u
+    i32.const 1
+    i32.add
+    memory.size
+    i32.sub
+    memory.grow
+    i32.const -1
+    i32.eq
+    if $refused
+      local.get $end
+      i32.const 16
+      i32.shr_u
+      i32.const 1
+      i32.add
+      memory.size
+      i32.sub
+      memory.grow
+      i32.const -1
+      i32.eq
+      if $refused_again
+        call $no_memory
+      end
+    end
+  end
+  local.get $end
+  global.set $heap
+  local.get $start
+
+func $no_memory
+  i32.const OUT_OF_MEMORY
+  i32.const 0
+  i32.const 0
+  i32.const 0
+  call $fail
+  unreachable
+
+func $new_block (param $size i32) (result i32) (local $at i32)
+  local.get $size
+  call $alloc
+  local.tee $at
+  i32.const 0
+  local.get $size
+  memory.fill
+  local.get $at
+
+func $new_array (param $count i64) (param $item_size i32) (param $line i32) (param $col i32) (result i32) (local $at i32)
+  local.get $count
+  i64.const 100000000
+  i64.gt_u
+  if $bad
+    i32.const BAD_SIZE
+    local.get $line
+    local.get $col
+    local.get $count
+    call $gold_to_song
+    call $fail
+    unreachable
+  end
+  local.get $count
+  i32.wrap_i64
+  local.get $item_size
+  i32.mul
+  i32.const 8
+  i32.add
+  call $new_block
+  local.tee $at
+  local.get $count
+  i32.wrap_i64
+  i32.store
+  local.get $at
+
+func $item_at (param $array i32) (param $index i64) (param $item_size i32) (param $line i32) (param $col i32) (result i32)
+  local.get $index
+  local.get $array
+  i32.load
+  i64.extend_i32_u
+  i64.ge_u
+  if $bad
+    i32.const OUT_OF_RANGE
+    local.get $line
+    local.get $col
+    local.get $index
+    call $gold_to_song
+    call $fail
+    unreachable
+  end
+  local.get $array
+  i32.const 8
+  i32.add
+  local.get $index
+  i32.wrap_i64
+  local.get $item_size
+  i32.mul
+  i32.add
+
+func $open_chest (param $chest i32) (param $line i32) (param $col i32) (result i32)
+  local.get $chest
+  i32.eqz
+  if $none
+    i32.const NONE_FIELD
+    local.get $line
+    local.get $col
+    i32.const 0
+    call $fail
+    unreachable
+  end
+  local.get $chest
+
+func $gold_div (param $a i64) (param $b i64) (param $line i32) (param $col i32) (result i64)
+  local.get $b
+  local.get $line
+  local.get $col
+  call $not_zero
+  ;; the one division whose answer does not fit is a trap, so avoid it
+  local.get $b
+  i64.const -1
+  i64.eq
+  if $negate (result i64)
+    i64.const 0
+    local.get $a
+    i64.sub
+  else
+    local.get $a
+    local.get $b
+    i64.div_s
+  end
+
+func $gold_mod (param $a i64) (param $b i64) (param $line i32) (param $col i32) (result i64)
+  local.get $b
+  local.get $line
+  local.get $col
+  call $not_zero
+  local.get $a
+  local.get $b
+  i64.rem_s
+
+func $not_zero (param $b i64) (param $line i32) (param $col i32)
+  local.get $b
+  i64.eqz
+  if $zero
+    i32.const DIVIDE_BY_ZERO
+    local.get $line
+    local.get $col
+    i32.const 0
+    call $fail
+    unreachable
+  end
+
+func $silver_div (param $a f64) (param $b f64) (param $line i32) (param $col i32) (result f64)
+  local.get $b
+  f64.const 0
+  f64.eq
+  if $zero
+    i64.const 0
+    local.get $line
+    local.get $col
+    call $not_zero
+  end
+  local.get $a
+  local.get $b
+  f64.div
+
+func $silver_mod (param $a f64) (param $b f64) (param $line i32) (param $col i32) (result f64)
+  local.get $a
+  local.get $a
+  local.get $b
+  local.get $line
+  local.get $col
+  call $silver_div
+  f64.trunc
+  local.get $b
+  f64.mul
+  f64.sub
+
+func $gold_pow (param $base i64) (param $power i64) (param $line i32) (param $col i32) (result i64) (local $result i64)
+  local.get $power
+  i64.const 0
+  i64.lt_s
+  if $negative
+    i32.const NEGATIVE_POWER
+    local.get $line
+    local.get $col
+    i32.const 0
+    call $fail
+    unreachable
+  end
+  i64.const 1
+  local.set $result
+  block $done
+    loop $next
+      local.get $power
+      i64.eqz
+      br_if $done
+      local.get $power
+      i64.const 1
+      i64.and
+      i32.wrap_i64
+      if $odd
+        local.get $result
+        local.get $base
+        i64.mul
+        local.set $result
+      end
+      local.get $base
+      local.get $base
+      i64.mul
+      local.set $base
+      local.get $power
+      i64.const 1
+      i64.shr_u
+      local.set $power
+      br $next
+    end
+  end
+  local.get $result
+
+func $silver_to_gold (param $value f64) (param $line i32) (param $col i32) (result i64)
+  local.get $value
+  f64.abs
+  f64.const 9223372036854775807
+  f64.lt
+  i32.eqz
+  if $bad
+    i32.const TOO_BIG
+    local.get $line
+    local.get $col
+    local.get $value
+    call $silver_to_song
+    call $fail
+    unreachable
+  end
+  local.get $value
+  i64.trunc_f64_s
+
+func $put (param $byte i32)
+  global.get $cursor
+  i32.const 1
+  i32.sub
+  global.set $cursor
+  global.get $cursor
+  local.get $byte
+  i32.store8
+
+func $put_number (param $value i64)
+  loop $next
+    local.get $value
+    i64.const 10
+    i64.rem_u
+    i32.wrap_i64
+    i32.const 48
+    i32.add
+    call $put
+    local.get $value
+    i64.const 10
+    i64.div_u
+    local.tee $value
+    i64.eqz
+    i32.eqz
+    br_if $next
+  end
+
+func $take_scratch (result i32) (local $at i32) (local $size i32)
+  i32.const SCRATCH_END
+  global.get $cursor
+  i32.sub
+  local.tee $size
+  i32.const 4
+  i32.add
+  call $alloc
+  local.tee $at
+  local.get $size
+  i32.store
+  local.get $at
+  i32.const 4
+  i32.add
+  global.get $cursor
+  local.get $size
+  memory.copy
+  i32.const SCRATCH_END
+  global.set $cursor
+  local.get $at
+
+func $gold_to_song (param $value i64) (result i32) (local $negative i32)
+  local.get $value
+  i64.const 0
+  i64.lt_s
+  local.tee $negative
+  if $flip
+    i64.const 0
+    local.get $value
+    i64.sub
+    local.set $value
+  end
+  local.get $value
+  call $put_number
+  local.get $negative
+  if $sign
+    i32.const 45
+    call $put
+  end
+  call $take_scratch
+
+func $silver_to_song (param $value f64) (result i32) (local $negative i32) (local $power i64) (local $whole i64) (local $part i64) (local $digits i32)
+  local.get $value
+  local.get $value
+  f64.ne
+  if $not_a_number
+    i32.const 110
+    call $put
+    i32.const 97
+    call $put
+    i32.const 110
+    call $put
+    call $take_scratch
+    return
+  end
+  local.get $value
+  f64.const 0
+  f64.lt
+  local.set $negative
+  local.get $value
+  f64.abs
+  local.tee $value
+  f64.const inf
+  f64.eq
+  if $endless
+    i32.const 102
+    call $put
+    i32.const 110
+    call $put
+    i32.const 105
+    call $put
+  else
+    ;; from 1e15 up, write it as 1.5e+20
+    local.get $value
+    f64.const 1e15
+    f64.ge
+    if $scientific
+      loop $shrink
+        local.get $value
+        f64.const 10
+        f64.div
+        local.set $value
+        local.get $power
+        i64.const 1
+        i64.add
+        local.set $power
+        local.get $value
+        f64.const 9.999995
+        f64.ge
+        br_if $shrink
+      end
+    end
+    local.get $value
+    f64.floor
+    i64.trunc_f64_s
+    local.set $whole
+    local.get $value
+    local.get $value
+    f64.floor
+    f64.sub
+    f64.const 100000
+    f64.mul
+    f64.nearest
+    i64.trunc_f64_s
+    local.tee $part
+    i64.const 100000
+    i64.eq
+    if $carry
+      i64.const 0
+      local.set $part
+      local.get $whole
+      i64.const 1
+      i64.add
+      local.set $whole
+    end
+    local.get $power
+    i64.eqz
+    i32.eqz
+    if $exponent
+      local.get $power
+      call $put_number
+      i32.const 43
+      call $put
+      i32.const 101
+      call $put
+    end
+    ;; no minus sign on something that shows as 0.0
+    local.get $whole
+    local.get $part
+    i64.add
+    i64.eqz
+    if $nothing
+      i32.const 0
+      local.set $negative
+    end
+    ;; drop zeros from the end, but keep one digit after the dot
+    i32.const 5
+    local.set $digits
+    block $trimmed
+      loop $trim
+        local.get $digits
+        i32.const 1
+        i32.eq
+        br_if $trimmed
+        local.get $part
+        i64.const 10
+        i64.rem_u
+        i64.eqz
+        i32.eqz
+        br_if $trimmed
+        local.get $part
+        i64.const 10
+        i64.div_u
+        local.set $part
+        local.get $digits
+        i32.const 1
+        i32.sub
+        local.set $digits
+        br $trim
+      end
+    end
+    loop $fraction
+      local.get $part
+      i64.const 10
+      i64.rem_u
+      i32.wrap_i64
+      i32.const 48
+      i32.add
+      call $put
+      local.get $part
+      i64.const 10
+      i64.div_u
+      local.set $part
+      local.get $digits
+      i32.const 1
+      i32.sub
+      local.tee $digits
+      br_if $fraction
+    end
+    i32.const 46
+    call $put
+    local.get $whole
+    call $put_number
+  end
+  local.get $negative
+  if $sign
+    i32.const 45
+    call $put
+  end
+  call $take_scratch
+
+func $song_join (param $a i32) (param $b i32) (result i32) (local $at i32) (local $a_size i32) (local $b_size i32)
+  local.get $a
+  i32.load
+  local.set $a_size
+  local.get $b
+  i32.load
+  local.set $b_size
+  local.get $a_size
+  local.get $b_size
+  i32.add
+  i32.const 4
+  i32.add
+  call $alloc
+  local.tee $at
+  local.get $a_size
+  local.get $b_size
+  i32.add
+  i32.store
+  local.get $at
+  i32.const 4
+  i32.add
+  local.get $a
+  i32.const 4
+  i32.add
+  local.get $a_size
+  memory.copy
+  local.get $at
+  i32.const 4
+  i32.add
+  local.get $a_size
+  i32.add
+  local.get $b
+  i32.const 4
+  i32.add
+  local.get $b_size
+  memory.copy
+  local.get $at
+
+;; below zero when $a comes first, zero when equal, above zero otherwise
+func $song_compare (param $a i32) (param $b i32) (result i32) (local $i i32) (local $size i32) (local $diff i32)
+  local.get $a
+  i32.load
+  local.get $b
+  i32.load
+  local.get $a
+  i32.load
+  local.get $b
+  i32.load
+  i32.lt_u
+  select
+  local.set $size
+  block $done
+    loop $next
+      local.get $i
+      local.get $size
+      i32.ge_u
+      br_if $done
+      local.get $a
+      local.get $i
+      i32.add
+      i32.load8_u offset=4
+      local.get $b
+      local.get $i
+      i32.add
+      i32.load8_u offset=4
+      i32.sub
+      local.tee $diff
+      if $different
+        local.get $diff
+        return
+      end
+      local.get $i
+      i32.const 1
+      i32.add
+      local.set $i
+      br $next
+    end
+  end
+  local.get $a
+  i32.load
+  local.get $b
+  i32.load
+  i32.sub
+
+;; UTF-8 uses 1 to 4 bytes per character, and only the first byte of each
+;; character is not of the form 10xxxxxx, so counting those counts characters
+func $song_length (param $song i32) (result i64) (local $i i32) (local $count i64)
+  block $done
+    loop $next
+      local.get $i
+      local.get $song
+      i32.load
+      i32.ge_u
+      br_if $done
+      local.get $song
+      local.get $i
+      i32.add
+      i32.load8_u offset=4
+      call $starts_character
+      if $first
+        local.get $count
+        i64.const 1
+        i64.add
+        local.set $count
+      end
+      local.get $i
+      i32.const 1
+      i32.add
+      local.set $i
+      br $next
+    end
+  end
+  local.get $count
+
+func $starts_character (param $byte i32) (result i32)
+  local.get $byte
+  i32.const 192
+  i32.and
+  i32.const 128
+  i32.ne
+
+;; the one-character SONG that starts at byte $from
+func $song_character (param $song i32) (param $from i32) (result i32) (local $to i32) (local $at i32)
+  local.get $from
+  local.set $to
+  block $done
+    loop $next
+      local.get $to
+      i32.const 1
+      i32.add
+      local.tee $to
+      local.get $song
+      i32.load
+      i32.ge_u
+      br_if $done
+      local.get $song
+      local.get $to
+      i32.add
+      i32.load8_u offset=4
+      call $starts_character
+      i32.eqz
+      br_if $next
+    end
+  end
+  local.get $to
+  local.get $from
+  i32.sub
+  i32.const 4
+  i32.add
+  call $alloc
+  local.tee $at
+  local.get $to
+  local.get $from
+  i32.sub
+  i32.store
+  local.get $at
+  i32.const 4
+  i32.add
+  local.get $song
+  local.get $from
+  i32.add
+  i32.const 4
+  i32.add
+  local.get $to
+  local.get $from
+  i32.sub
+  memory.copy
+  local.get $at
+
+func $song_at (param $song i32) (param $index i64) (param $line i32) (param $col i32) (result i32) (local $i i32) (local $count i64)
+  block $missing
+    loop $next
+      local.get $i
+      local.get $song
+      i32.load
+      i32.ge_u
+      br_if $missing
+      local.get $song
+      local.get $i
+      i32.add
+      i32.load8_u offset=4
+      call $starts_character
+      if $first
+        local.get $count
+        local.get $index
+        i64.eq
+        if $found
+          local.get $song
+          local.get $i
+          call $song_character
+          return
+        end
+        local.get $count
+        i64.const 1
+        i64.add
+        local.set $count
+      end
+      local.get $i
+      i32.const 1
+      i32.add
+      local.set $i
+      br $next
+    end
+  end
+  i32.const OUT_OF_RANGE
+  local.get $line
+  local.get $col
+  local.get $index
+  call $gold_to_song
+  call $fail
+  unreachable
+
+;; adds the digits from byte $from on to the end of $value. Leaves where it
+;; stopped in $stopped, and 10 to the power of the digits read in $scale
+func $read_digits (param $song i32) (param $from i32) (param $value f64) (result f64) (local $digit i32)
+  f64.const 1
+  global.set $scale
+  block $done
+    loop $next
+      local.get $song
+      local.get $from
+      call $byte_at
+      i32.const 48
+      i32.sub
+      local.tee $digit
+      i32.const 9
+      i32.gt_u
+      br_if $done
+      local.get $value
+      f64.const 10
+      f64.mul
+      local.get $digit
+      i64.extend_i32_u
+      f64.convert_i64_s
+      f64.add
+      local.set $value
+      global.get $scale
+      f64.const 10
+      f64.mul
+      global.set $scale
+      local.get $from
+      i32.const 1
+      i32.add
+      local.set $from
+      br $next
+    end
+  end
+  local.get $from
+  global.set $stopped
+  local.get $value
+
+func $byte_at (param $song i32) (param $i i32) (result i32)
+  local.get $i
+  local.get $song
+  i32.load
+  i32.ge_u
+  if $past_end
+    i32.const 0
+    return
+  end
+  local.get $song
+  local.get $i
+  i32.add
+  i32.load8_u offset=4
+
+func $skip_spaces (param $song i32) (param $i i32) (result i32)
+  loop $next
+    local.get $song
+    local.get $i
+    call $byte_at
+    i32.const 32
+    i32.eq
+    if $space
+      local.get $i
+      i32.const 1
+      i32.add
+      local.set $i
+      br $next
+    end
+  end
+  local.get $i
+
+func $song_to_silver (param $song i32) (param $line i32) (param $col i32) (result f64) (local $i i32) (local $negative i32) (local $value f64)
+  local.get $song
+  i32.const 0
+  call $skip_spaces
+  local.set $i
+  local.get $song
+  local.get $i
+  call $byte_at
+  i32.const 45
+  i32.eq
+  local.tee $negative
+  if $minus
+    local.get $i
+    i32.const 1
+    i32.add
+    local.set $i
+  end
+  local.get $song
+  local.get $i
+  f64.const 0
+  call $read_digits
+  local.set $value
+  local.get $song
+  global.get $stopped
+  call $byte_at
+  i32.const 46
+  i32.eq
+  if $fraction
+    ;; read on as if the dot wasn't there, then divide once at the end
+    global.get $stopped
+    i32.const 1
+    i32.add
+    local.set $i
+    local.get $song
+    local.get $i
+    local.get $value
+    call $read_digits
+    global.get $scale
+    f64.div
+    local.set $value
+  end
+  local.get $i
+  global.get $stopped
+  i32.eq
+  local.get $song
+  global.get $stopped
+  call $skip_spaces
+  local.get $song
+  i32.load
+  i32.ne
+  i32.or
+  if $bad
+    i32.const NOT_SILVER
+    local.get $line
+    local.get $col
+    local.get $song
+    call $fail
+    unreachable
+  end
+  local.get $value
+  f64.neg
+  local.get $value
+  local.get $negative
+  select
+
+func $song_to_gold (param $song i32) (param $line i32) (param $col i32) (result i64) (local $i i32) (local $from i32) (local $negative i32) (local $value i64) (local $digit i32)
+  local.get $song
+  i32.const 0
+  call $skip_spaces
+  local.tee $i
+  local.set $from
+  local.get $song
+  local.get $i
+  call $byte_at
+  i32.const 45
+  i32.eq
+  local.tee $negative
+  if $minus
+    local.get $i
+    i32.const 1
+    i32.add
+    local.tee $i
+    local.set $from
+  end
+  block $done
+    loop $next
+      local.get $song
+      local.get $i
+      call $byte_at
+      i32.const 48
+      i32.sub
+      local.tee $digit
+      i32.const 9
+      i32.gt_u
+      br_if $done
+      ;; would one more digit go past the biggest GOLD?
+      local.get $value
+      i64.const 9223372036854775807
+      local.get $digit
+      i64.extend_i32_u
+      i64.sub
+      i64.const 10
+      i64.div_s
+      i64.gt_s
+      if $overflow
+        i32.const TOO_BIG
+        local.get $line
+        local.get $col
+        local.get $song
+        call $fail
+        unreachable
+      end
+      local.get $value
+      i64.const 10
+      i64.mul
+      local.get $digit
+      i64.extend_i32_u
+      i64.add
+      local.set $value
+      local.get $i
+      i32.const 1
+      i32.add
+      local.set $i
+      br $next
+    end
+  end
+  local.get $i
+  local.get $from
+  i32.eq
+  local.get $song
+  local.get $i
+  call $skip_spaces
+  local.get $song
+  i32.load
+  i32.ne
+  i32.or
+  if $bad
+    i32.const NOT_GOLD
+    local.get $line
+    local.get $col
+    local.get $song
+    call $fail
+    unreachable
+  end
+  i64.const 0
+  local.get $value
+  i64.sub
+  local.get $value
+  local.get $negative
+  select
+
+func $song_to_fate (param $song i32) (param $blessed i32) (param $cursed i32) (param $line i32) (param $col i32) (result i32)
+  local.get $song
+  local.get $blessed
+  call $song_compare
+  i32.eqz
+  if $yes
+    i32.const 1
+    return
+  end
+  local.get $song
+  local.get $cursed
+  call $song_compare
+  if $bad
+    i32.const NOT_FATE
+    local.get $line
+    local.get $col
+    local.get $song
+    call $fail
+    unreachable
+  end
+  i32.const 0
+'''
+
+
+def number(text):
+    text = str({**FAILURES, 'SCRATCH_END': SCRATCH_END}.get(text, text))
+    return int(text) if text.lstrip('-').isdigit() else float(text)
+
+
+def read_header(line, function):
+    """Read ``(param $a i32) (result i64) (local $b f64)`` into a function."""
+    for part in line.split('(')[1:]:
+        kind, *rest = part.strip(' )').split()
+        if kind == 'result':
+            function.result = rest[0]
+        else:
+            getattr(function, kind + 's').append(tuple(rest))
+    return function
+
+
+def read_instruction(line):
+    op, *args = line.split()
+    if op in ('block', 'loop', 'if') and len(args) > 1:
+        return op, args[0], args[2].strip(')')
+    if args and args[0].startswith('offset='):
+        return op, int(args[0][7:])
+    if op.endswith('.const'):
+        value = number(args[0])
+        return op, float(value) if op == 'f64.const' else value
+    return (op, *args)
+
+
+def load_runtime():
+    """Return ``(imports, functions)``."""
+    lines = [line.split(';;')[0].strip() for line in SOURCE.splitlines()]
+    functions = []
+    for line in filter(None, lines):
+        if line.startswith('func '):
+            functions.append(read_header(line, Function(line.split()[1])))
+        else:
+            functions[-1].body.append(read_instruction(line))
+    imports = [
+        ('mythos', line.split()[0], read_header(line, Function('$' + line.split()[0])))
+        for line in IMPORTS.strip().splitlines()]
+    return imports, functions

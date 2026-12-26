@@ -1,0 +1,28 @@
+?? Arrays are shared with the QUEST they are given to, so it can sort them.
+QUEST sort(GOLD numbers[]) |<|
+  GOLD last = length(numbers) - 1;
+  CHRONO (GOLD end PAST last FUTURE 1 DAY -1) |<|
+    CHRONO (GOLD i PAST 0 FUTURE end - 1) |<|
+      TRIAL (numbers[i] > numbers[i + 1]) |<|
+        GOLD swap = numbers[i];
+        numbers[i] = numbers[i + 1];
+        numbers[i + 1] = swap;
+      |>|
+    |>|
+  |>|
+|>|
+
+QUEST join(GOLD numbers[]) REWARD SONG |<|
+  SONG line;
+  HERMES (GOLD n IN numbers) |<|
+    line += n + " ";
+  |>|
+  BESTOW line;
+|>|
+
+OLYMPUS |<|
+  GOLD numbers[] = {42, 7, 19, 3, 88, 1};
+  ECHO("Before: " + join(numbers));
+  sort(numbers);
+  ECHO("After:  " + join(numbers));
+|>|

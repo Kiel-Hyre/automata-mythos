@@ -1,0 +1,592 @@
+"""
+Checker: gives every name and value in the syntax tree a meaning and a type,
+and reports programs that are well formed but don't make sense.
+"""
+from difflib import get_close_matches
+
+from . import nodes as n
+from .errors import SEMANTIC, MythError
+from .datatypes import (
+    FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, UNKNOWN,
+    ArrayType, ChestType, FieldInfo, array_of
+)
+
+MAX_GOLD = 2 ** 63 - 1
+NUMBERS = (GOLD, SILVER)
+
+# Quests every program can call. A QUEST with the same name replaces it.
+BUILTINS = {
+    'length': (GOLD, 'a SONG or an array'),
+    'toGold': (GOLD, 'a SONG, GOLD or SILVER'),
+    'toSilver': (SILVER, 'a SONG, GOLD or SILVER'),
+    'toSong': (SONG, 'a SONG, GOLD, SILVER or FATE'),
+}
+
+
+class Symbol:
+    """A variable, parameter or constant."""
+
+    def __init__(self, name, type, constant=False, is_global=False):
+        self.name = name
+        self.type = type
+        self.constant = constant
+        self.is_global = is_global
+
+
+class QuestInfo:
+    def __init__(self, node, params, reward):
+        self.name = node.name
+        self.node = node
+        self.params = params
+        self.reward = reward
+
+
+class Checker:
+
+    def __init__(self, program):
+        self.program = program
+        self.ERROR_LIST = []
+        self.chests = {}
+        self.quests = {}
+        self.scopes = [{}]
+        self.quest = None  # the QUEST being checked, None in OLYMPUS
+        self.inside = []  # enclosing 'loop' and 'hydra' blocks
+
+    def error(self, node, message):
+        self.ERROR_LIST.append(MythError(message, SEMANTIC, node.line, node.char_line))
+        return UNKNOWN
+
+    # Program
+
+    def check(self):
+        program = self.program
+        taken = {}
+        everything = program.chests + program.quests + program.globals
+        for node in sorted(everything, key=lambda node: (node.line, node.char_line)):
+            if node.name in taken:
+                self.error(node, f"{node.name!r} is already declared on line {taken[node.name]}")
+            taken.setdefault(node.name, node.line)
+
+        for chest in program.chests:
+            self.chests.setdefault(chest.name, ChestType(chest.name))
+        for chest in program.chests:
+            self.declare_fields(chest)
+        self.check_endless_chests()
+        for quest in program.quests:
+            quest.info = QuestInfo(quest, [self.param_type(p) for p in quest.params],
+                self.type_from(quest.reward) if quest.reward else NOTHING)
+            self.quests.setdefault(quest.name, quest.info)
+
+        # In order, so a global can only use the ones written above it.
+        for var in program.globals:
+            self.declare(var)
+        for chest in program.chests:
+            for var in chest.fields:
+                self.check_init(var, self.var_type(var, report=False))
+        for quest in program.quests:
+            self.check_quest(quest)
+        self.quest = None
+        self.check_block(program.body)
+
+        self.ERROR_LIST.sort(key=lambda e: (e.line, e.char_line))
+        return self.ERROR_LIST
+
+    def declare_fields(self, chest):
+        type, offset = self.chests[chest.name], 0
+        for var in chest.fields:
+            field_type = self.var_type(var)
+            if var.name in type.fields:
+                self.error(var, f"{chest.name} already has a field named {var.name!r}")
+                continue
+            offset = -(-offset // field_type.size) * field_type.size
+            type.fields[var.name] = FieldInfo(var, field_type, offset)
+            offset += field_type.size
+        type.byte_size = offset
+
+    def check_endless_chests(self):
+        """A CHEST that builds itself inside itself would never finish."""
+        def needs(type):
+            for field in type.fields.values():
+                inner = field.type
+                while isinstance(inner, ArrayType):
+                    inner = inner.item
+                if isinstance(inner, ChestType) and (field.var.init is None or field.var.dims):
+                    yield field.var, inner
+
+        def reaches(start, goal, seen):
+            return start is goal or any(
+                reaches(inner, goal, seen | {start})
+                for _, inner in needs(start) if start not in seen)
+
+        for type in self.chests.values():
+            for var, inner in needs(type):
+                if reaches(inner, type, frozenset()):
+                    self.error(var, f'{type.name} would contain itself forever. Start it '
+                        f'empty instead: {var.type_name.name} {var.name} = NONE;')
+
+    def param_type(self, param):
+        return array_of(self.type_from(param.type_name), param.dims)
+
+    def check_quest(self, quest):
+        self.quest = quest.info
+        self.scopes.append({})
+        for param, type in zip(quest.params, self.quest.params):
+            param.symbol = self.add_symbol(param, type)
+        self.check_block(quest.body, scope=False)
+        self.scopes.pop()
+        if self.quest.reward is not NOTHING and not always_bestows(quest.body):
+            self.error(quest, f'{quest.name} promises a REWARD of {self.quest.reward}, '
+                'but can reach its end without a BESTOW')
+
+    # Names and types
+
+    def type_from(self, type_name, report=True):
+        name = type_name.name
+        found = PRIMITIVES.get(name) or self.chests.get(name)
+        if not found and report:
+            self.error(type_name, f'There is no CHEST named {name!r}'
+                + self.suggest(name, self.chests))
+        return found or UNKNOWN
+
+    def var_type(self, var, report=True):
+        return array_of(self.type_from(var.type_name, report), len(var.dims))
+
+    def suggest(self, name, options):
+        close = get_close_matches(name, options, 1)
+        return f'. Did you mean {close[0]!r}?' if close else ''
+
+    def add_symbol(self, node, type, constant=False):
+        scope = self.scopes[-1]
+        if node.name in scope and len(self.scopes) > 1:
+            self.error(node, f'{node.name!r} is already declared in this block')
+        scope[node.name] = Symbol(node.name, type, constant, len(self.scopes) == 1)
+        return scope[node.name]
+
+    def find(self, node):
+        for scope in reversed(self.scopes):
+            if node.name in scope:
+                return scope[node.name]
+        if node.name in self.quests or node.name in BUILTINS:
+            return self.error(node, f'{node.name!r} is a QUEST. Call it with {node.name}(...)')
+        names = {name for scope in self.scopes for name in scope}
+        return self.error(node, f'{node.name!r} is not declared' + self.suggest(node.name, names))
+
+    # Declarations
+
+    def declare(self, var):
+        type = self.var_type(var)
+        self.check_init(var, type)
+        if var.constant and var.init is None:
+            self.error(var, f'PANDORA {var.name} needs a value, because it can never change')
+        # Added last, so that GOLD a = a; doesn't see itself.
+        var.symbol = self.add_symbol(var, type, var.constant)
+
+    def check_init(self, var, type):
+        for i, size in enumerate(var.dims):
+            if size is not None:
+                var.dims[i] = self.convert(size, GOLD, 'An array size')
+        if isinstance(var.init, n.ArrayLit):
+            self.check_literal(var.init, type, var.dims)
+            if var.dims[0] is None:
+                size = n.Num(var.line, var.char_line, str(len(var.init.items)))
+                size.type = GOLD
+                var.dims[0] = size
+        elif var.init is not None:
+            var.init = self.convert(var.init, type, var.name)
+
+    def check_literal(self, literal, type, dims):
+        if not isinstance(type, ArrayType):
+            self.error(literal, 'This array is nested deeper than its declaration')
+            return
+        size = dims[0]
+        if isinstance(size, n.Num) and size.text.isdigit() and len(literal.items) > int(size.text):
+            self.error(literal, f'{len(literal.items)} values do not fit in an array of {size.text}')
+        for i, item in enumerate(literal.items):
+            if isinstance(item, n.ArrayLit):
+                self.check_literal(item, type.item, dims[1:])
+            else:
+                literal.items[i] = self.convert(item, type.item, 'This array')
+
+    # Statements
+
+    def check_block(self, statements, scope=True):
+        if scope:
+            self.scopes.append({})
+        for statement in statements:
+            getattr(self, 'check_' + type(statement).__name__)(statement)
+        if scope:
+            self.scopes.pop()
+
+    def check_Declare(self, node):
+        for var in node.vars:
+            self.declare(var)
+
+    def check_ExprStatement(self, node):
+        self.expr(node.value)
+
+    def check_place(self, node, action):
+        """Type of something that is about to be written to."""
+        type = self.expr(node)
+        if isinstance(node, n.Call):
+            return self.error(node, f"Can't {action} the result of a QUEST")
+        if type is UNKNOWN:
+            return type
+        if isinstance(node, n.Index) and node.base.type is SONG:
+            return self.error(node, "The characters of a SONG can't be changed. Build a new SONG instead")
+        root = node
+        while isinstance(root, (n.Index, n.Field)):
+            if isinstance(root, n.Field) and root.base.type.fields[root.name].constant:
+                return self.error(node, f"{root.name!r} is a PANDORA and can't be changed")
+            root = root.base
+        if isinstance(root, n.Name) and root.symbol.constant:
+            return self.error(node, f"{root.name!r} is a PANDORA and can't be changed")
+        return type
+
+    def check_Assign(self, node):
+        type = self.check_place(node.target, 'assign to')
+        if not node.op:
+            node.value = self.convert(node.value, type, describe(node.target))
+            return
+        value = self.expr(node.value)
+        if UNKNOWN in (type, value):
+            return
+        result = self.binary_type(node, node.op, type, value)
+        if result is SONG and type is SONG:
+            node.value = self.to_song(node.value)
+        elif result is not UNKNOWN:
+            node.value = self.convert(node.value, type, describe(node.target), checked=True)
+
+    def check_Offer(self, node):
+        type = self.check_place(node.target, 'OFFER into')
+        if type not in (UNKNOWN, *PRIMITIVES.values()):
+            self.error(node.target, f"OFFER can't read a whole {type}. Read its parts one by one")
+
+    def check_Echo(self, node):
+        if node.value is None:
+            return
+        type = self.expr(node.value)
+        if type in PRIMITIVES.values():
+            node.value = self.to_song(node.value)
+        elif type is not UNKNOWN:
+            self.error(node.value, f"ECHO can't show {article(type)}. Show its parts one by one"
+                if isinstance(type, (ArrayType, ChestType)) else f"ECHO can't show {type}")
+
+    def check_Trial(self, node):
+        node.branches = [
+            (self.condition(test, 'TRIAL'), body) for test, body in node.branches]
+        for _, body in node.branches:
+            self.check_block(body)
+        self.check_block(node.verdict or [])
+
+    def check_Hydra(self, node):
+        subject = self.expr(node.subject)
+        if subject not in (UNKNOWN, *PRIMITIVES.values()):
+            self.error(node.subject, f"HYDRA can't compare {article(subject)}")
+            subject = UNKNOWN
+        self.inside.append('hydra')
+        for head in node.heads:
+            head.value = self.convert(head.value, subject, 'This HEAD')
+            self.check_block(head.body)
+        self.check_block(node.slain or [])
+        self.inside.pop()
+
+    def check_loop_target(self, target):
+        if isinstance(target, n.Var):
+            target.symbol = self.add_symbol(target, self.type_from(target.type_name))
+            return target.symbol.type
+        return self.check_place(target, 'loop with')
+
+    def check_loop_body(self, body):
+        self.inside.append('loop')
+        self.check_block(body)
+        self.inside.pop()
+
+    def check_Chrono(self, node):
+        # The bounds can't use the new name, so check them before adding it.
+        bounds = [node.past, node.future] + ([node.day] if node.day else [])
+        for bound in bounds:
+            self.expr(bound)
+        self.scopes.append({})
+        type = self.check_loop_target(node.target)
+        if type not in (UNKNOWN, *NUMBERS):
+            type = self.error(node.target, f'CHRONO counts with GOLD or SILVER, not {type}')
+        node.past = self.convert(node.past, type, 'PAST', checked=True)
+        node.future = self.convert(node.future, type, 'FUTURE', checked=True)
+        if node.day:
+            node.day = self.convert(node.day, type, 'DAY', checked=True)
+            if constant_number(node.day) == 0:
+                self.error(node.day, 'DAY 0 would never move, so the CHRONO would never end')
+        self.check_loop_body(node.body)
+        self.scopes.pop()
+
+    def check_Hermes(self, node):
+        source = self.expr(node.source)
+        item = UNKNOWN
+        if source is SONG:
+            item = SONG
+        elif isinstance(source, ArrayType):
+            item = source.item
+        elif source is not UNKNOWN:
+            self.error(node.source, f'HERMES needs an array or a SONG, not {article(source)}')
+        self.scopes.append({})
+        type = self.check_loop_target(node.target)
+        if UNKNOWN not in (type, item) and type != item and (item, type) != (GOLD, SILVER):
+            self.error(node.target, f'HERMES gives {item} values here, which do not fit in {type}')
+        self.check_loop_body(node.body)
+        self.scopes.pop()
+
+    def check_Prophecy(self, node):
+        node.condition = self.condition(node.condition, 'PROPHECY')
+        self.check_loop_body(node.body)
+
+    def check_Jump(self, node):
+        block, name = ('hydra', 'a HYDRA') if node.word == 'CHOP' else (
+            'loop', 'a CHRONO, HERMES or PROPHECY')
+        if block not in self.inside:
+            self.error(node, f'{node.word} can only be used inside {name}')
+
+    def check_Bestow(self, node):
+        if self.quest is None:
+            self.error(node, 'BESTOW can only be used inside a QUEST')
+        elif self.quest.reward is NOTHING:
+            # BESTOW NONE; is the older way to write BESTOW;
+            if node.value and not isinstance(node.value, n.Nothing):
+                self.expr(node.value)
+                self.error(node, f'{self.quest.name} has no REWARD, so it can only BESTOW;')
+            node.value = None
+        elif node.value is None:
+            self.error(node, f'{self.quest.name} must BESTOW a value of type {self.quest.reward}')
+        else:
+            node.value = self.convert(node.value, self.quest.reward, f'The REWARD of {self.quest.name}')
+
+    # Expressions
+
+    def expr(self, node):
+        node.type = getattr(self, 'expr_' + type(node).__name__)(node)
+        return node.type
+
+    def convert(self, node, wanted, what, checked=False):
+        """Check that a value fits where it is going, converting it if needed."""
+        found = node.type if checked else self.expr(node)
+        if UNKNOWN in (found, wanted) or found == wanted:
+            return node
+        if found is GOLD and wanted is SILVER:
+            return self.converted(node, SILVER)
+        if found is NONE and isinstance(wanted, ChestType):
+            node.type = wanted
+            return node
+        if found is NOTHING:
+            self.error(node, f'{node.name} has no REWARD, so it has no value to use')
+        elif found is NONE:
+            self.error(node, f'Only a CHEST can be NONE, but {what} is {wanted}')
+        else:
+            tip = {(SILVER, GOLD): '. Use toGold(...) to drop the decimals',
+                (SONG, GOLD): '. Use toGold(...) to convert it',
+                (SONG, SILVER): '. Use toSilver(...) to convert it',
+                (GOLD, SONG): '. Use toSong(...) to convert it',
+                (SILVER, SONG): '. Use toSong(...) to convert it',
+                (FATE, SONG): '. Use toSong(...) to convert it'}.get((found, wanted), '')
+            self.error(node, f'{what} needs {wanted} but got {found}{tip}')
+        return node
+
+    def converted(self, node, type):
+        out = n.Convert(node.line, node.char_line, node)
+        out.type = type
+        return out
+
+    def to_song(self, node):
+        return node if node.type is SONG else self.converted(node, SONG)
+
+    def condition(self, node, what):
+        type = self.expr(node)
+        if type not in (FATE, UNKNOWN):
+            self.error(node, f'{what} needs a FATE (BLESSED or CURSED) but got {type}')
+        return node
+
+    def expr_Num(self, node):
+        if '.' in node.text:
+            return SILVER
+        if int(node.text) > MAX_GOLD:
+            return self.error(node, f'{node.text} is too big for GOLD. The biggest is {MAX_GOLD}')
+        return GOLD
+
+    def expr_Text(self, node):
+        return SONG
+
+    def expr_Bool(self, node):
+        return FATE
+
+    def expr_Nothing(self, node):
+        return NONE
+
+    def expr_Name(self, node):
+        symbol = self.find(node)
+        if symbol is UNKNOWN:
+            return UNKNOWN
+        node.symbol = symbol
+        return symbol.type
+
+    def expr_Index(self, node):
+        base = self.expr(node.base)
+        node.index = self.convert(node.index, GOLD, 'An index')
+        if base is SONG:
+            return SONG
+        if isinstance(base, ArrayType):
+            return base.item
+        if base is not UNKNOWN:
+            self.error(node, f"[ ] needs an array or a SONG, not {article(base)}")
+        return UNKNOWN
+
+    def expr_Field(self, node):
+        base = self.expr(node.base)
+        if base is UNKNOWN:
+            return UNKNOWN
+        if not isinstance(base, ChestType):
+            return self.error(node, f"{article(base)} has no fields, so .{node.name} doesn't work here")
+        if node.name not in base.fields:
+            return self.error(node, f'{base} has no field named {node.name!r}'
+                + self.suggest(node.name, base.fields))
+        return base.fields[node.name].type
+
+    def expr_Call(self, node):
+        args = [self.expr(arg) for arg in node.args]
+        for scope in reversed(self.scopes):
+            if node.name in scope:
+                return self.error(node, f'{node.name!r} is not a QUEST')
+        if node.name in self.quests:
+            quest = self.quests[node.name]
+            node.target = quest
+            if len(args) != len(quest.params):
+                self.error(node, f'{node.name} takes {count(len(quest.params))} but got {len(args)}')
+            node.args = [
+                self.convert(arg, wanted, f'{param.name!r} of {node.name}', checked=True)
+                for arg, wanted, param in zip(node.args, quest.params, quest.node.params)]
+            return quest.reward
+        if node.name not in BUILTINS:
+            return self.error(node, f'There is no QUEST named {node.name!r}'
+                + self.suggest(node.name, [*self.quests, *BUILTINS]))
+
+        node.target = node.name
+        result, takes = BUILTINS[node.name]
+        if len(args) != 1:
+            return self.error(node, f'{node.name} takes 1 value but got {len(args)}')
+        if node.name == 'length':
+            fits = args[0] is SONG or isinstance(args[0], ArrayType)
+        else:
+            fits = args[0] in PRIMITIVES.values() and (args[0] is not FATE or result is SONG)
+        if not fits and args[0] is not UNKNOWN:
+            self.error(node.args[0], f'{node.name} takes {takes}, not {article(args[0])}')
+        return result
+
+    def expr_Unary(self, node):
+        type = self.expr(node.operand)
+        if type is UNKNOWN:
+            return FATE if node.op == 'NOT' else UNKNOWN
+        if node.op == 'NOT':
+            if type is not FATE:
+                self.error(node, f'NOT needs a FATE but got {type}')
+            return FATE
+        if type not in NUMBERS:
+            return self.error(node, f'- needs GOLD or SILVER but got {type}')
+        return type
+
+    def expr_Binary(self, node):
+        left, right = self.expr(node.left), self.expr(node.right)
+        if UNKNOWN in (left, right):
+            return UNKNOWN if node.op in '+-*/%^' else FATE
+        result = self.binary_type(node, node.op, left, right)
+        if node.op == '+' and result is SONG:
+            node.left, node.right = self.to_song(node.left), self.to_song(node.right)
+        elif left in NUMBERS and right in NUMBERS and left is not right:
+            node.left = self.convert(node.left, SILVER, '', checked=True)
+            node.right = self.convert(node.right, SILVER, '', checked=True)
+        return result
+
+    def binary_type(self, node, op, left, right):
+        both_numbers = left in NUMBERS and right in NUMBERS
+        if op in '+-*/%^':
+            if both_numbers:
+                return GOLD if left is right is GOLD else SILVER
+            simple = PRIMITIVES.values()
+            if op == '+' and SONG in (left, right) and left in simple and right in simple:
+                return SONG
+            return self.error(node, f"{op} doesn't work between {left} and {right}")
+        if op in ('AND', 'OR'):
+            fits = left is right is FATE
+        elif op in ('==', '!='):
+            fits = both_numbers or left in (SONG, FATE) and left is right or (
+                isinstance(left, ChestType) and right in (left, NONE)
+                or isinstance(right, ChestType) and left is NONE)
+        else:
+            fits = both_numbers or left is right is SONG
+        if not fits:
+            self.error(node, f"{op} doesn't work between {left} and {right}")
+        return FATE
+
+
+def article(type):
+    if isinstance(type, ArrayType):
+        return f'an array ({type})'
+    return f'a {type}' if isinstance(type, ChestType) else str(type)
+
+
+def count(number):
+    return f'{number} value' + ('' if number == 1 else 's')
+
+
+def describe(node):
+    """The source text of a place, for messages: p.items[...]"""
+    if isinstance(node, n.Field):
+        return f'{describe(node.base)}.{node.name}'
+    if isinstance(node, n.Index):
+        return f'{describe(node.base)}[...]'
+    return getattr(node, 'name', 'This')
+
+
+def constant_number(node):
+    if isinstance(node, n.Convert):
+        return constant_number(node.value)
+    if isinstance(node, n.Unary) and node.op == '-':
+        value = constant_number(node.operand)
+        return None if value is None else -value
+    return float(node.text) if isinstance(node, n.Num) else None
+
+
+def always_bestows(statements):
+    """True when these statements can never run to their end."""
+    return any(never_ends(s) for s in statements)
+
+
+def never_ends(node):
+    if isinstance(node, n.Bestow):
+        return True
+    if isinstance(node, n.Trial):
+        return node.verdict is not None and always_bestows(node.verdict) and all(
+            always_bestows(body) for _, body in node.branches)
+    if isinstance(node, n.Hydra):
+        # A HEAD without CHOP falls into the next one, so only the last
+        # block has to BESTOW, as long as nothing leaves early.
+        return node.slain is not None and always_bestows(node.slain) and not any(
+            has_jump(head.body, 'CHOP') for head in node.heads) and not has_jump(node.slain, 'CHOP')
+    if isinstance(node, n.Prophecy):
+        forever = isinstance(node.condition, n.Bool) and node.condition.value
+        return forever and not has_jump(node.body, 'STOP')
+    return False
+
+
+def has_jump(statements, word):
+    """True when a STOP or CHOP in here belongs to the block around it."""
+    loops, own = (n.Chrono, n.Hermes, n.Prophecy), n.Hydra
+    for s in statements:
+        if isinstance(s, n.Jump) and s.word == word:
+            return True
+        if isinstance(s, loops if word == 'STOP' else own):
+            continue
+        blocks = [body for _, body in getattr(s, 'branches', [])]
+        blocks += [head.body for head in getattr(s, 'heads', [])]
+        blocks += [getattr(s, part, None) or [] for part in ('verdict', 'slain', 'body')]
+        if any(has_jump(block, word) for block in blocks):
+            return True
+        if never_ends(s):
+            return False  # nothing after this can run
+    return False

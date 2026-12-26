@@ -1,0 +1,55 @@
+?? A CHEST groups values together. HYDRA picks a HEAD by its value.
+CHEST Weapon |<|
+  SONG name = "bare hands";
+  GOLD power = 5;
+|>|
+
+CHEST Hero |<|
+  SONG name;
+  GOLD hp = 100;
+  Weapon weapon;
+|>|
+
+QUEST attack(Hero attacker, Hero target) |<|
+  target.hp -= attacker.weapon.power;
+  TRIAL (target.hp < 0) |<|
+    target.hp = 0;
+  |>|
+  ECHO(attacker.name + " hits " + target.name + " with "
+    + attacker.weapon.name + ", " + target.hp + " hp left");
+|>|
+
+QUEST arm(Hero hero, SONG class) |<|
+  HYDRA (class) |<|
+    HEAD ("archer"):
+      hero.weapon.name = "a bow";
+      hero.weapon.power = 30;
+      CHOP;
+    HEAD ("warrior"):
+      hero.weapon.name = "a spear";
+      hero.weapon.power = 45;
+      CHOP;
+    SLAIN:
+      ECHO("There are no weapons for a " + class);
+  |>|
+|>|
+
+OLYMPUS |<|
+  Hero party[2];
+  party[0].name = "Atalanta";
+  party[1].name = "Achilles";
+  arm(party[0], "archer");
+  arm(party[1], "warrior");
+
+  GOLD turn;
+  PROPHECY (party[0].hp > 0 AND party[1].hp > 0) |<|
+    attack(party[turn], party[1 - turn]);
+    turn = 1 - turn;
+  |>|
+
+  HERMES (Hero hero IN party) |<|
+    TRIAL (hero.hp > 0) |<|
+      ECHO(hero.name + " wins!");
+    |>|
+  |>|
+|>|

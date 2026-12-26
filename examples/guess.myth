@@ -1,0 +1,22 @@
+?? OFFER reads what you type. Answer the questions in the terminal.
+PANDORA GOLD SECRET = 7;
+
+OLYMPUS |<|
+  SONG name;
+  ECHO("What is your name, hero?");
+  OFFER(name);
+
+  GOLD guess;
+  GOLD tries;
+  PROPHECY (guess != SECRET) |<|
+    ECHO("Guess a number from 1 to 10");
+    OFFER(guess);
+    tries += 1;
+    TRIAL (guess < SECRET) |<|
+      ECHO("Higher!");
+    |>| RETRIAL (guess > SECRET) |<|
+      ECHO("Lower!");
+    |>|
+  |>|
+  ECHO(name + " found it in " + tries + " tries");
+|>|

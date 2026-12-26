@@ -1,0 +1,4 @@
+?? The smallest useful program. ECHO shows one line in the terminal.
+OLYMPUS |<|
+  ECHO("Hello from Olympus!");
+|>|

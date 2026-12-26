@@ -1,7 +1,9 @@
-from django.forms import ValidationError
-from django.utils.translation import ugettext_lazy as _
-
+"""
+Lexer: turns Mythos source text into tokens.
+"""
 from backend.apps.lexxer.generate.ply import lex
+
+from .errors import LEXICAL, MythError
 
 reserved_words = {
     'AND': 'AND_OP', # operator
@@ -41,18 +43,10 @@ reserved_words = {
 RESERVED_WORDS_LIST = list(reserved_words.values())
 
 
-class LexicalValidationError(ValidationError):
-
-    def __init__(self, message, code='lexical', params=None, line=0, char_line=0):
-        super().__init__(message, code, params)
-        self.line = line
-        self.char_line = char_line
-
-
 class MythLexer:
     tokens = [
-        'NUM', #conflicts with DECIMAL, DOT, ID NO LIMIT YET
-        'TEXT', # NO LIMIT YET
+        'NUM',
+        'TEXT',
         'ID',
         'BOOL',
     ]
@@ -98,8 +92,8 @@ class MythLexer:
     )
 
 
-    t_ignore = ' \t'
-    # t_ignore_COMMENT = r'\?\?.*'
+    # \r is ignored so files saved with Windows line endings work too
+    t_ignore = ' \t\r'
 
     def t_newline(self, t):
         r'\n+'
@@ -221,6 +215,13 @@ class MythLexer:
         t.description = 'div-assign'
         return t
 
+    def t_MOD_ASSIGN(self, t):
+        r'\%\='
+        t.type = 'MOD_ASSIGN'
+        t.char_line = self.find_column(t)
+        t.description = 'mod-assign'
+        return t
+
     def t_POW_ASSIGN(self, t):
         r'\^\='
         t.type = 'POW_ASSIGN'
@@ -319,15 +320,16 @@ class MythLexer:
         t.description = 'assign'
         return t
 
+    def t_BAD_NAME(self, t):
+        r'\d+(\.\d+)?[_a-zA-Z][_a-zA-Z0-9]*'
+        self.append_error(f"{t.value!r} is not a number, and names can't start with a digit",
+            line=t.lineno, char_line=self.find_column(t))
+
     def t_NUM(self, t):
         r'\d+(\.\d+)?'
         t.type = 'NUM'
         t.char_line = self.find_column(t)
         t.description = 'num-literal'
-        t.value = t.value
-        # r'(0|[1-9][0-9]{0,8})(\.[0-9]{1,5})?'
-        # r'^0|[1-9][0-9]{0,8}\.?[\d]{0,4}'
-        # ^(?=.\d{0,8}(|(\.\d{1,5}))$)(0$|[1-9][0-9]*)([.][\d]+)?
         return t
 
     def t_TEXT(self, t):
@@ -337,76 +339,42 @@ class MythLexer:
         t.description = 'text-literal'
         return t
 
+    def t_OPEN_TEXT(self, t):
+        r'\"[^\n\r]*'
+        self.append_error('Text is missing its closing quotation mark (")',
+            line=t.lineno, char_line=self.find_column(t))
+
     def t_ID(self, t):
         r'[_a-zA-Z][_a-zA-Z0-9]*'
         t.type = reserved_words.get(t.value, 'ID')
         t.char_line = self.find_column(t)
         if t.value in ['BLESSED', 'CURSED']:
             t.type = 'BOOL'
-        if t.type == 'ID': t.description = 'identifer'
+        if t.type == 'ID': t.description = 'identifier'
         else: t.description = 'reserved word'
         return t
 
     def t_error(self, t):
-        char_line = self.find_column(t)
-
-        self.append_error(
-            f'Character not found {t.value[0]}',
-                code='lexical', line=t.lexer.lineno, char_line=char_line)
-        # print(f"Line {t.lexer.lineno} char_line {char_line} Illegal character {t.value[0]}")
+        self.append_error(f"Character not found {t.value[0]!r}",
+            line=t.lexer.lineno, char_line=self.find_column(t))
         t.lexer.skip(1)
 
-    def __init__(self, debug=False, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.build(debug, **kwargs)
+    def __init__(self):
+        self.lexer = lex.lex(module=self)
+        self.input('')
 
     def find_column(self, token):
         line_start = self.data.rfind('\n', 0, token.lexpos) + 1
         return (token.lexpos - line_start) + 1
 
-    def find_column_lex(self, lexpos):
-        line_start = self.data.rfind('\n', 0, lexpos) + 1
-        return (lexpos - line_start) + 1
+    def append_error(self, message, line=0, char_line=0):
+        self.ERROR_LIST.append(MythError(message, LEXICAL, line, char_line))
 
-    def append_error(self, message=" ", code="lexical", line=0, char_line=0):
-
-        # bugged not reading code
-        self.ERROR_LIST.append(LexicalValidationError(_(message),
-            code=code, line=line, char_line=char_line))
-
-    def build(self, debug=False, **kwargs):
-        self.lexer = lex.lex(debug=debug, module=self, **kwargs)
-
-    def input(self, data="", baseline=1, run=False):
-        # save data and clear at first
+    def input(self, data=''):
+        """Read all of ``data``, filling TOKEN_LIST and ERROR_LIST."""
         self.data = data
-        self.baseline = baseline
-        self.lexer.lineno = self.baseline
         self.ERROR_LIST = []
         self.TOKEN_LIST = []
-        if run: self.test()
-
-    def test(self, debug=False):
-        self.lexer.input(self.data)
-        while True:
-            tok = self.lexer.token()
-            if not tok:
-                break
-
-            if debug: print(tok)
-            if self.ERROR_LIST: break
-            self.TOKEN_LIST.append(tok)
-
-
-# mini class
-mythLex = MythLexer()
-def parse(string="", baseline=1):
-    mythLex.input(string, baseline,run=True)
-
-    # if mythLex.ERROR_LIST: raise LexicalValidationError(mythLex.ERROR_LIST)
-    return {
-        'data': mythLex.TOKEN_LIST,
-        'errors': mythLex.ERROR_LIST
-    }
-    # return mythLex.TOKEN_LIST
-
+        self.lexer.lineno = 1
+        self.lexer.input(data)
+        self.TOKEN_LIST.extend(iter(self.lexer.token, None))
