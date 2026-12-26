@@ -260,9 +260,10 @@ export default {
 
     /** CodeMirror calls this when someone stops typing. */
     async lint(source, show, options, cm) {
-      const isEmpty = !source.trim();
       const { file } = this;
-      const { errors, warnings } = isEmpty
+      // There is nothing to say about a file that nobody can change
+      const isFine = !source.trim() || file.isLibrary;
+      const { errors, warnings } = isFine
         ? { errors: [], warnings: [] }
         : await this.ask("check");
       // Too late, there is a newer check on its way

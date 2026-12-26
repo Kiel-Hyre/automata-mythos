@@ -5,14 +5,16 @@
 ?? A program can only use that folder and what is in it, and no names that start
 ?? with a dot. To allow all of your files: myth hello.myth --run --trust
 ??
-?? A QUEST here that ends in ; has no Mythos in it. While your program runs,
-?? Node.js does that work, in myth/runner/computer.mjs. On the web page that is
-?? myth/page.mjs, and there the files are only in memory.
+?? A QUEST that ends in ; can't be done in Mythos, because only the computer can
+?? reach its files. Node.js does it while your program runs, and the line above it
+?? says how. See myth/runner/computer.mjs, or myth/page.mjs for the web page, where
+?? the files are only in memory.
 
 SUMMON "basics";
 SUMMON "std.string" AS string;
 
 ?? The whole text of a file.
+?? Node.js: fs.readFileSync(path)
 QUEST read(SONG path) REWARD SONG;
 
 ?? The text of a file, line by line.
@@ -30,16 +32,21 @@ QUEST lines(SONG path) REWARD SONG[] |<|
 |>|
 
 ?? Makes a file with this text. What was in it before is gone.
+?? Node.js: fs.writeFileSync(path, text)
 QUEST write(SONG path, SONG text);
 
 ?? Puts text at the end of a file, and makes the file when it isn't there.
+?? Node.js: fs.writeFileSync(path, text, { flag: 'a' })
 QUEST append(SONG path, SONG text);
 
 ?? Is there a file or a folder with this name?
+?? Node.js: fs.existsSync(path)
 QUEST exists(SONG path) REWARD FATE;
 
 ?? Deletes a file for good.
+?? Node.js: fs.unlinkSync(path)
 QUEST remove(SONG path);
 
 ?? What is in a folder, "" for the one you are in. Folders end with a /.
+?? Node.js: fs.readdirSync(folder)
 QUEST list(SONG folder) REWARD SONG[];

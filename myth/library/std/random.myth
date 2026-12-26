@@ -1,16 +1,49 @@
 ?? Luck. These give something else every time.
 ??
-?? A QUEST here that ends in ; has no Mythos in it. While your program runs,
-?? Node.js does that work, in myth/runner/mythos.mjs. A program by itself always
-?? does the same, so it can't make luck.
+?? A program can only do sums, and a sum always has the same answer. So this is a
+?? long row of numbers that looks like luck: each one comes from the ones before
+?? it. Where the row starts depends on the time, down to the millisecond, so every
+?? run gets another part of it.
+??
+?? Fine for games. Not for passwords, because who knows the time can work it out.
 
 SUMMON "basics";
+SUMMON "std.os" AS os;
+SUMMON "std.time" AS time;
 
 ?? A whole number from low to high, and both can come up. A die is number(1, 6).
-QUEST number(GOLD low, GOLD high) REWARD GOLD;
+QUEST number(GOLD low, GOLD high) REWARD GOLD |<|
+  TRIAL (low > high) |<|
+    os.stop("There is no number from " + low + " to " + high);
+  |>|
+  TRIAL (low <= 0 AND high >= MOST + low) |<|
+    ?? There are more than fit in a GOLD, so try until one is in there
+    PROPHECY (BLESSED) |<|
+      GOLD any = big();
+      TRIAL (next() % 2 == 0) |<|
+        any = -any - 1;
+      |>|
+      TRIAL (any >= low AND any <= high) |<|
+        BESTOW any;
+      |>|
+    |>|
+  |>|
+  ?? What is left after dividing goes from 0 to one less than how many there are.
+  ?? The end of the row is skipped, or the low ones would come up more often
+  GOLD many = high - low + 1;
+  GOLD any = big();
+  PROPHECY (any >= BIGGEST - BIGGEST % many) |<|
+    any = big();
+  |>|
+  BESTOW low + any % many;
+|>|
 
 ?? A number from 0 up to 1.
-QUEST chance() REWARD SILVER;
+QUEST chance() REWARD SILVER |<|
+  ?? A SILVER has room for 53 bits: 27 from one number and 26 from the next
+  GOLD first = next() / 32;
+  BESTOW SILVER(first * 67108864 + next() / 64) / 9007199254740992;
+|>|
 
 ?? BLESSED half of the time.
 QUEST coin() REWARD FATE |<|
@@ -29,5 +62,70 @@ QUEST shuffle<T>(T list[]) |<|
     T keep = list[last];
     list[last] = list[other];
     list[other] = keep;
+  |>|
+|>|
+
+PANDORA GOLD MOST = 9223372036854775807;
+
+?? next() gives a number from 0 to one less than this
+PANDORA GOLD ROW = 4294967087;
+PANDORA GOLD OTHER_ROW = 4294944443;
+
+?? And big() one from 0 to one less than this
+PANDORA GOLD BIGGEST = 9223371141354116328;
+
+?? The last three numbers of two rows
+GOLD a[3];
+GOLD b[3];
+FATE started;
+
+?* The next number. This way to make them is MRG32k3a by Pierre L'Ecuyer: two rows
+   that each come back to their start after a while, and one minus the other takes
+   longer than anyone can wait. *?
+QUEST next() REWARD GOLD |<|
+  TRIAL (NOT started) |<|
+    start();
+  |>|
+  GOLD first = (1403580 * a[1] - 810728 * a[0]) % ROW;
+  TRIAL (first < 0) |<|
+    first += ROW;
+  |>|
+  a[0] = a[1];
+  a[1] = a[2];
+  a[2] = first;
+
+  GOLD second = (527612 * b[2] - 1370589 * b[0]) % OTHER_ROW;
+  TRIAL (second < 0) |<|
+    second += OTHER_ROW;
+  |>|
+  b[0] = b[1];
+  b[1] = b[2];
+  b[2] = second;
+
+  TRIAL (first < second) |<|
+    BESTOW first - second + ROW;
+  |>|
+  BESTOW first - second;
+|>|
+
+?* Two of them together *?
+QUEST big() REWARD GOLD |<|
+  BESTOW next() / 2 * ROW + next();
+|>|
+
+QUEST start() |<|
+  started = BLESSED;
+  GOLD seed = time.clock();
+  CHRONO (GOLD i PAST 0 FUTURE 5) |<|
+    ?? Mix it up, so that the next millisecond gives something very different
+    seed = (seed % 2147483647 * 48271 + seed / 2147483647 + i) % 2147483647;
+    TRIAL (i < 3) |<|
+      a[i] = seed + 1;
+    |>| VERDICT |<|
+      b[i - 3] = seed + 1;
+    |>|
+  |>|
+  CHRONO (GOLD i PAST 1 FUTURE 20) |<|
+    GOLD _skipped = next();
   |>|
 |>|

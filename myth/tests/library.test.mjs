@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { Files, quests } from '../page.mjs';
 import { QUESTS } from '../runner/computer.mjs';
-import { check, compile, describe, equal, fails, has, LIBRARY, olympus, prints, range, ROOT, test } from './tools.mjs';
+import { check, compile, describe, equal, fails, has, LIBRARY, olympus, play, prints, range, ROOT, test } from './tools.mjs';
 
 const STD = 'SUMMON "std.files"; SUMMON "std.os"; SUMMON "std.string" AS s; SUMMON "std.http"; SUMMON "basics";' +
   'SUMMON "std.time"; SUMMON "std.math" AS math; SUMMON "std.random" AS random; SUMMON "std.list" AS list; SUMMON "std.json" AS json;';
@@ -66,6 +66,14 @@ describe('std.string', () => {
   });
 });
 
+/** A number with all of its digits, and without an e */
+const digits = x => {
+  const [, whole, part = '', power] = /^(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(x.toExponential());
+  const all = whole + part;
+  if (power < 0) return `0.${'0'.repeat(-power - 1)}${all}`;
+  return all.length > +power + 1 ? `${all.slice(0, +power + 1)}.${all.slice(+power + 1)}` : `${all}${'0'.repeat(power - all.length + 1)}.0`;
+};
+
 describe('std.math and others', () => {
   test('math', () => {
     shows(
@@ -77,9 +85,45 @@ describe('std.math and others', () => {
       ['math.degrees(math.radians(45))', '45.0'], ['math.divisor(-12, 18)', '6'], ['math.divisor(0, 5)', '5'],
       ['"" + math.prime(1) + math.prime(2) + math.prime(9) + math.prime(97)', 'CURSEDBLESSEDCURSEDBLESSED'],
       ['math.prime(1000003)', 'BLESSED']);
-    for (const [call, message] of Object.entries({ 'math.root(-1)': 'has no answer', 'math.log(0)': 'Only a number above 0 has a log', 'math.asin(2)': 'has no answer',
+    for (const [call, message] of Object.entries({ 'math.root(-1)': 'A number below 0 has no root, and this is -1.0', 'math.log(0)': 'Only a number above 0 has a log', 'math.asin(2)': 'only works from -1 to 1',
         'math.floor(2.0 ^ 70)': 'too big for GOLD' })) {
       fails(STD + olympus(`ECHO(${call});`), message, 2);
+    }
+  });
+
+  test('the root is as exact as the one of the processor', () => {
+    const numbers = [5e-324, 1e-310, 1.7e308, 0.1, 2, 3, 4, 99999999, 1e16 + 2];
+    for (let i = 1; i < 3000; i++) numbers.push(Math.random() * 10 ** (i % 60 - 30), i * i);
+    const same = numbers.map(x => `ECHO(math.root(${digits(x)}) == ${digits(Math.sqrt(x))});`);
+    const { output, error } = play(STD + olympus(same.join('\n')));
+    equal(error, null);
+    equal(numbers.filter((x, i) => output[i] !== 'BLESSED'), []);
+  });
+
+  test('the row of numbers is MRG32k3a', () => {
+    const clock = 1_800_000_000_123n;
+    const { output, error } = play('SUMMON "std.random";' + olympus(
+      'CHRONO (GOLD i PAST 1 FUTURE 500) |<| ECHO(std.random.number(0, 4294967086)); ECHO(std.random.chance()); |>|'),
+    [], { call: () => clock });
+    equal(error, null);
+    let seed = clock;
+    const state = Array.from({ length: 6 }, (_, i) => {
+      seed = (seed % 2147483647n * 48271n + seed / 2147483647n + BigInt(i)) % 2147483647n;
+      return seed + 1n;
+    });
+    const [a, b] = [state.slice(0, 3), state.slice(3)];
+    const mod = (x, m) => ((x % m) + m) % m;
+    const next = () => {
+      const [first, second] = [mod(1403580n * a[1] - 810728n * a[0], 4294967087n), mod(527612n * b[2] - 1370589n * b[0], 4294944443n)];
+      a.splice(0, 3, a[1], a[2], first);
+      b.splice(0, 3, b[1], b[2], second);
+      return mod(first - second, 4294967087n);
+    };
+    for (let i = 0; i < 20; i++) next();
+    for (let i = 0; i < 1000; i += 2) {
+      equal(output[i], String((next() / 2n * 4294967087n + next()) % 4294967087n));
+      const chance = Number(next() / 32n * 67108864n + next() / 64n) / 2 ** 53;
+      equal(Math.abs(Number(output[i + 1]) - chance) < 0.00001, true);
     }
   });
 
@@ -252,7 +296,7 @@ describe('Libraries', () => {
     const outside = [];
     for (const [file, source] of Object.entries(LIBRARY)) {
       for (const [, quest] of source.matchAll(/^QUEST (\w+)\([^|]*?;/gm)) {
-        if (!runtime.includes(`func $${file}.${quest} `) && file !== 'std.random') outside.push(`${file}.${quest}`);
+        if (!runtime.includes(`func $${file}.${quest} `)) outside.push(`${file}.${quest}`);
       }
     }
     // What isn't in the runtime has to be at both places that programs run in

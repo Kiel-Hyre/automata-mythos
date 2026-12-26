@@ -1,13 +1,15 @@
 ?? Dates, and waiting. A date is a SONG like "2026-12-31".
 ??
-?? A QUEST here that ends in ; has no Mythos in it. While your program runs,
-?? Node.js does that work, in myth/runner/computer.mjs. It knows what time it is.
+?? A QUEST that ends in ; can't be done in Mythos, because only the computer has a
+?? clock. Node.js does it while your program runs, and the line above it says how.
+?? See myth/runner/computer.mjs.
 
 SUMMON "basics";
 SUMMON "std.os" AS os;
 SUMMON "std.string" AS string;
 
 ?? The date and time, like "2026-12-31 23:59:59".
+?? Node.js: new Date()
 QUEST now() REWARD SONG;
 
 ?? The date, like "2026-12-31".
@@ -17,9 +19,11 @@ QUEST today() REWARD SONG |<|
 
 ?? Milliseconds since the start of 1970. Take two of these and subtract them to
 ?? know how long something took.
+?? Node.js: Date.now()
 QUEST clock() REWARD GOLD;
 
 ?? Does nothing for this many milliseconds.
+?? Node.js: setTimeout
 QUEST sleep(GOLD milliseconds);
 
 ?? The name of the day, like "Thursday".

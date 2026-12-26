@@ -1561,50 +1561,6 @@ func $std.os.stop (param $why i32) (param $line i32) (param $col i32)
   call $fail
   unreachable
 
-func $std.math.root (param $x f64) (param $line i32) (param $col i32) (result f64)
-  local.get $x
-  f64.sqrt
-  local.get $line
-  local.get $col
-  call $silver_check
-
-func $std.math.floor (param $x f64) (param $line i32) (param $col i32) (result i64)
-  local.get $x
-  f64.floor
-  local.get $line
-  local.get $col
-  call $silver_to_gold
-
-func $std.math.ceiling (param $x f64) (param $line i32) (param $col i32) (result i64)
-  local.get $x
-  f64.ceil
-  local.get $line
-  local.get $col
-  call $silver_to_gold
-
-func $std.math.round (param $x f64) (param $line i32) (param $col i32) (result i64) (local $whole f64)
-  local.get $x
-  f64.trunc
-  local.set $whole
-  local.get $x
-  local.get $whole
-  f64.sub
-  f64.abs
-  f64.const 0.5
-  f64.ge
-  if $up
-    local.get $whole
-    f64.const 1
-    local.get $x
-    f64.copysign
-    f64.add
-    local.set $whole
-  end
-  local.get $whole
-  local.get $line
-  local.get $col
-  call $silver_to_gold
-
 ;; The bytes of UTF-8 after the first one have 6 bits of the number each
 func $more_bits (param $song i32) (param $i i32) (param $code i32) (result i32)
   local.get $code

@@ -147,11 +147,12 @@ fill that in:
 ### The libraries
 
 The files in `myth/library/` are Mythos, and are compiled together with your
-program. Sorting a list, reading JSON and working out a sine are all quests that
-you can read. A `QUEST` without a block, like
+program. Sorting a list, reading JSON, working out a sine and making luck are all
+quests that you can read. A `QUEST` without a block, like
 `QUEST read(SONG path) REWARD SONG;` in `std.files`, is one of two things:
 
-- an instruction of WebAssembly, such as `f64.sqrt` for `std.math.root`
+- a few instructions of WebAssembly from `runtime.txt`, such as for
+  `std.string.code`, because Mythos can't look into memory
 - something that only the computer can do, such as reading a file. That is a
   function in `myth/runner/computer.mjs`, or in `myth/page.mjs` for the page
 

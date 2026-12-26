@@ -318,7 +318,7 @@ test('there is no other way to the computer', () => {
     olympus('ECHO(std.files.read("") + std.http.get("") + std.os.name() + std.time.now() + std.random.chance());'));
   const imports = WebAssembly.Module.imports(new WebAssembly.Module(wasm)).map(({ module, name }) => `${module}.${name}`);
   equal(imports.sort(), ['mythos.echo', 'mythos.fail', 'std.files.read(SONG) SONG', 'std.http.get(SONG) SONG', 'std.os.name() SONG',
-    'std.random.chance() SILVER', 'std.time.now() SONG']);
+    'std.time.clock() GOLD', 'std.time.now() SONG']);
   // And what is in a file of yours with the same name as the library can't add one
   for (const name of ['std.files', 'std.evil', 'evil']) {
     const { errors } = compile('QUEST evil(SONG a) REWARD SONG;' + olympus('ECHO(evil(""));'), name);

@@ -30,6 +30,7 @@ export function olympus(body, summon) {
 // computer.test.mjs has the real ones
 function onlyWhatATestNeeds(name, values) {
   if (name === 'std.files.read') return values[0].replaceAll('|', '\n');
+  if (name === 'std.time.clock') return Date.now(); // std.random starts with it
   throw new Error(`${name} doesn't work here`);
 }
 

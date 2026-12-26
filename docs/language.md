@@ -776,25 +776,28 @@ ends the program with a message.
 
 ### A QUEST without a block
 
-When you read a library, you see two kinds of quests. Most have a block, and that
-is all there is to them: plain Mythos, like you could write. A few end in `;`:
+Nearly everything in the libraries is plain Mythos, that you could write too. Also
+the rounding, the roots and the luck: open `std/random` to see how a program can
+make numbers that nobody expects.
+
+A few quests end in `;` instead:
 
 ```
+?? The folder that you run the program from. std.files starts there.
+?? Node.js: process.cwd()
 QUEST folder() REWARD SONG;
 ```
 
-Mythos can't look at your computer by itself, so somebody else has to do this one.
-The line only says what it needs and what it gives back.
+No program can look at files, a clock or the internet by itself, whatever language
+it is in. It has to ask the computer. Such a line says what to ask for and what
+comes back, just like the `.h` files of C. The comment above it says what
+Node.js, which runs your program, does to get it.
 
-| Quest | Who does it, while your program runs |
-| --- | --- |
-| `std.files.read`, `std.os.folder`, `std.time.now`, `std.http.get` and the others that need the computer | Node.js, in `myth/runner/computer.mjs` |
-| `std.random.number`, `std.random.chance` | Node.js, in `myth/runner/mythos.mjs` |
-| `std.math.root`, `floor`, `ceiling`, `round`, `std.string.code`, `encode`, `std.os.stop` | instructions of WebAssembly, that the compiler puts in your program |
+There are three more that Node.js doesn't do. `std.string.code` and
+`std.string.encode` look at the memory of a `SONG`, and `std.os.stop` ends the
+program. The compiler adds those as WebAssembly.
 
-So the compiler, which is written in Rust, does none of them. It only writes down
-in the program: call `std.os.folder` here. The top of every library says where its
-own ones are. In a file of yours, every quest needs a block.
+In a file of yours, every quest needs a block.
 
 ### What a program can reach
 

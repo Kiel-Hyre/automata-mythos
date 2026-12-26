@@ -48,18 +48,6 @@ const errorAt = (message, line, col) => new MythosError(message, line & 0xfffff,
 
 const isTooDeep = error => error instanceof RangeError && /call stack/.test(error.message);
 
-/** The luck of std.random. All the other libraries need no JavaScript. */
-const RANDOM = {
-  number: (low, high) => {
-    if (low > high) throw new Error(`There is no number from ${low} to ${high}`);
-    // Enough luck for every GOLD, 32 bits at a time
-    let luck = 0n;
-    for (let i = 0; i < 4; i++) luck = (luck << 32n) | BigInt(Math.floor(Math.random() * 2 ** 32));
-    return low + (luck % (high - low + 1n));
-  },
-  chance: Math.random
-};
-
 /**
  * @param {Uint8Array} wasm the compiled program
  * @param {(line: string) => void} echo called for every ECHO
@@ -107,11 +95,10 @@ export function runMythos(wasm, { echo, offer, call }) {
   const hosted = (file, name) => {
     const [, quest, types, reward] = name.match(/^(\w+)\((.*)\)(?: (.+))?$/);
     const takes = types ? types.split(', ') : [];
-    const work = file === 'std.random' ? RANDOM[quest] : (...values) => call(`${file}.${quest}`, values);
     return (...values) => {
       const [line, col] = values.splice(takes.length);
       try {
-        const answer = work(...takes.map((type, i) => fromProgram[type](values[i])));
+        const answer = call(`${file}.${quest}`, takes.map((type, i) => fromProgram[type](values[i])));
         return reward && toProgram[reward](answer);
       } catch (error) {
         throw isTooDeep(error) ? error : errorAt(error.message, line, col);

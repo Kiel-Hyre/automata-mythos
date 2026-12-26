@@ -12,7 +12,7 @@ const VALUES = {
 };
 // What the runtime says itself, and what the libraries say with std.os.stop
 const FINE = new RegExp(['ran out of memory', 'too big for (GOLD|SILVER)', 'There is no', "can't have a size", "can't be repeated", 'not JSON', 'more than 500 values',
-  'has no answer', 'above 0 has a log', 'too big to be exact', 'not a date', 'too far away', 'waiting for each other', 'the old one is empty',
+  'has no answer', 'below 0 has no root', 'only works from -1 to 1', 'above 0 has a log', 'too big to be exact', 'not a date', 'too far away', 'waiting for each other', 'the old one is empty',
   "doesn't work here", 'is NONE, so'].join('|'));
 
 /** A program that reads what it gives to a QUEST, or null when that can't be read. */

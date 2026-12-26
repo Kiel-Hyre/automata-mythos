@@ -1,8 +1,5 @@
 ?? More than + - * / % and ^ can do. Angles are in radians, where a full circle
 ?? is 2 * PI. LEAST, GREATEST and ABSOLUTE are in basics.
-??
-?? A QUEST here that ends in ; has no Mythos in it. It is a few instructions of
-?? WebAssembly, from myth/src/runtime.txt, that the compiler adds to your program.
 
 SUMMON "std.os" AS os;
 SUMMON "basics";
@@ -14,16 +11,65 @@ PANDORA SILVER PI = 3.141592653589793;
 PANDORA SILVER E = 2.718281828459045;
 
 ?? The square root.
-QUEST root(SILVER x) REWARD SILVER;
+QUEST root(SILVER x) REWARD SILVER |<|
+  TRIAL (x < 0) |<|
+    os.stop("A number below 0 has no root, and this is " + x);
+  |>|
+  TRIAL (x == 0) |<|
+    BESTOW 0;
+  |>|
+  ?? The root of 4 * x is 2 * the root of x. So bring x between 1 and 4 first
+  SILVER size = 1;
+  PROPHECY (x >= BIG) |<|
+    x /= BIG;
+    size *= 65536;
+  |>|
+  PROPHECY (x < 1) |<|
+    x *= BIG;
+    size /= 65536;
+  |>|
+  PROPHECY (x >= 4) |<|
+    x /= 4;
+    size *= 2;
+  |>|
+  ?? Guess, and then take the middle of the guess and x / guess. Each time there
+  ?? are twice as many good digits, so five times is enough
+  SILVER guess = (x + 2) / 3 + 0.1;
+  CHRONO (GOLD i PAST 1 FUTURE 5) |<|
+    guess = (guess + x / guess) / 2;
+  |>|
+  ?? The last digit can still be wrong. In two halves, guess * guess is exact,
+  ?? and what is too much of it tells how far off the guess is
+  SILVER high = guess * 134217729;
+  high = high - (high - guess);
+  SILVER low = guess - high;
+  SILVER off = x - high * high - 2 * high * low - low * low;
+  BESTOW (guess + off / (2 * guess)) * size;
+|>|
 
 ?? The whole number below it: floor(2.7) is 2, and floor(-2.1) is -3.
-QUEST floor(SILVER x) REWARD GOLD;
+QUEST floor(SILVER x) REWARD GOLD |<|
+  ?? GOLD() leaves out the decimals, which is closer to 0
+  GOLD whole = GOLD(x);
+  TRIAL (whole > x) |<|
+    BESTOW whole - 1;
+  |>|
+  BESTOW whole;
+|>|
 
 ?? The whole number above it: ceiling(2.1) is 3.
-QUEST ceiling(SILVER x) REWARD GOLD;
+QUEST ceiling(SILVER x) REWARD GOLD |<|
+  GOLD whole = GOLD(x);
+  TRIAL (whole < x) |<|
+    BESTOW whole + 1;
+  |>|
+  BESTOW whole;
+|>|
 
 ?? The nearest whole number. Halves go away from 0.
-QUEST round(SILVER x) REWARD GOLD;
+QUEST round(SILVER x) REWARD GOLD |<|
+  BESTOW ROUND(x);
+|>|
 
 ?? How far up a circle goes at this angle, from -1 to 1.
 QUEST sin(SILVER angle) REWARD SILVER |<|
@@ -42,12 +88,12 @@ QUEST tan(SILVER angle) REWARD SILVER |<|
 
 ?? The angle that has this sin.
 QUEST asin(SILVER x) REWARD SILVER |<|
-  BESTOW angle(x, root((1 - x) * (1 + x)));
+  BESTOW angle(x, otherSide(x));
 |>|
 
 ?? The angle that has this cos.
 QUEST acos(SILVER x) REWARD SILVER |<|
-  BESTOW angle(root((1 - x) * (1 + x)), x);
+  BESTOW angle(otherSide(x), x);
 |>|
 
 ?? The angle that has this tan.
@@ -213,6 +259,14 @@ QUEST wave(SILVER angle, GOLD turn) REWARD SILVER |<|
     BESTOW -answer;
   |>|
   BESTOW answer;
+|>|
+
+?* The cos that goes with this sin, or the other way round *?
+QUEST otherSide(SILVER x) REWARD SILVER |<|
+  TRIAL (x < -1 OR x > 1) |<|
+    os.stop("This only works from -1 to 1, and this is " + x);
+  |>|
+  BESTOW root((1 - x) * (1 + x));
 |>|
 
 QUEST atanSum(SILVER x) REWARD SILVER |<|
