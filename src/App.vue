@@ -12,3 +12,18 @@ export default {
   }
 };
 </script>
+
+<style>
+/* The page fills the window, only the panes in it scroll */
+html {
+  overflow: hidden !important;
+}
+.theme--dark.v-application {
+  background: #1e1e1e;
+}
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #ffb74d;
+  outline-offset: -2px;
+}
+</style>

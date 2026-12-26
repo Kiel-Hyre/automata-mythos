@@ -1,112 +1,58 @@
-import { codemirror, CodeMirror } from "vue-codemirror";
+import { codemirror } from "vue-codemirror";
 import { saveAs } from "file-saver";
 
-require("codemirror/addon/mode/simple.js");
+import Terminal from "@/components/Terminal.vue";
+import { showSuggestions, suggestWhileTyping, toAnnotation } from "@/editor";
+import { Program } from "@/runtime/program";
 
-import "codemirror/lib/codemirror.css";
-import "codemirror/theme/mbo.css";
-import "codemirror/addon/display/fullscreen.css";
-import "codemirror/addon/scroll/simplescrollbars.css";
+const unixLines = text => text.replace(/\r\n?/g, "\n");
 
-import "codemirror/addon/edit/matchbrackets";
-import "codemirror/addon/lint/lint";
-import "codemirror/addon/edit/closebrackets";
-import "codemirror/addon/selection/active-line";
-import "codemirror/addon/display/fullscreen";
-import "codemirror/addon/search/searchcursor";
-import "codemirror/addon/search/search";
-import "codemirror/addon/scroll/simplescrollbars";
-import "codemirror/addon/display/placeholder";
-import "codemirror/addon/comment/comment";
+const exampleFiles = require.context("../../examples", false, /\.myth$/);
+const EXAMPLES = exampleFiles.keys().map(path => ({
+  name: path.slice(2, -".myth".length),
+  code: unixLines(exampleFiles(path))
+}));
 
-CodeMirror.defineSimpleMode("mythos", {
-  start: [
-    { regex: /"(?:[^\\]|\\.)*?(?:"|$)/, token: "string" },
-    { regex: /(QUEST)(\s+)([a-z\_0-9A-Z$][\w$]*)/, token: "variable-2" },
-    {
-      regex: /(?:AND|BESTOW|CHEST|CHOP|CHRONO|DAY|ECHO|FATE|FUTURE|GOLD|HEAD|HERMES|HYDRA|IN|NOT|OFFER|OLYMPUS|OR|PANDORA|PAST|PROPHECY|QUEST|RETRIAL|REWARD|SILVER|SKIP|SLAIN|SONG|STOP|TRIAL|VERDICT)\b/,
-      token: "keyword"
-    },
-    { regex: /BLESSED|CURSED|NONE/, token: "atom" },
-    {
-      regex: /[-]?(?:\d+\.?\d*)/i,
-      token: "number"
-    },
-    { regex: /\?\?.*/, token: "comment" },
-    { regex: /[-+\/*%^=<>!]+/, token: "operator" },
+// Tabs, in the order of Mythos.vue
+const TERMINAL = 0;
+const PROBLEMS = 1;
 
-    { regex: /[a-z\_0-9A-Z$]+[\w$]*/, token: "variable" }
-  ],
-  comment: [{ regex: /.*/, token: "comment" }],
-  meta: { dontIndentStates: ["comment"], lineComment: "??" }
-});
+const MAX_ERRORS = 10; // in the terminal, the Problems tab has them all
 
 export default {
   components: {
-    codemirror
+    codemirror,
+    Terminal
   },
   data() {
-    const self = this;
+    const code =
+      localStorage.getItem("code") ??
+      EXAMPLES.find(({ name }) => name === "hello").code;
     return {
-      toolbarItems: {
-        file: {
-          items: [
-            { name: "New myth", action: this.newCode },
-            {
-              name: "Open myth",
-              shortcut: "Ctrl + O",
-              action: this.open
-            },
-            { name: "Save", shortcut: "Ctrl + S", action: this.saveChanges },
-            { name: "Download", action: this.askFileName }
-          ]
-        },
-        edit: {
-          items: [
-            {
-              name: "Toggle Comment",
-              shortcut: "Ctrl + /",
-              action: this.toggleLineComment
-            }
-          ]
-        },
-        run: {
-          items: [{ name: "Run", shortcut: "Ctrl + R", action: this.execute }]
-        },
-        view: {
-          items: [
-            { name: "Fullscreen", shortcut: "F11", action: this.setFullScreen }
-          ]
-        }
-      },
-      code: localStorage.getItem("code") || "",
-      loading: false,
-      saved: false,
-      lexicalData: [],
-      lexicalTableHeaders: [
-        { text: "Ln", value: "lineno" },
-        { text: "Lexeme", value: "value" },
-        { text: "Token", value: "type" },
-        { text: "Description", value: "description" }
-      ],
-      analyzerTableHeaders: [
-        { text: "", value: "icon" },
-        { text: "Ln", value: "line" },
-        { text: "Col", value: "char_line" },
-        { text: "Code", value: "code" },
+      menus: [
         {
-          text: "Messages",
-          value: "message",
-          width: "80%",
-          align: "center"
+          name: "File",
+          items: [
+            { name: "New", action: this.newCode },
+            { name: "Open...", shortcut: "Ctrl+O", action: this.open },
+            { name: "Save", shortcut: "Ctrl+S", action: this.saveChanges },
+            { name: "Download...", action: this.askFileName }
+          ]
+        },
+        {
+          name: "Examples",
+          items: EXAMPLES.map(({ name, code }) => ({
+            name: name.replace(/_/g, " "),
+            action: () => this.mayReplace() && this.load(name, code)
+          }))
         }
       ],
       cmOptions: {
-        tabSize: 2,
         theme: "mbo",
         mode: "mythos",
         lineNumbers: true,
-        line: true,
+        gutters: ["CodeMirror-lint-markers", "CodeMirror-linenumbers"],
+        lint: { getAnnotations: this.lint, async: true, delay: 400 },
         tabSize: 2,
         autofocus: true,
         lineWiseCopyCut: true,
@@ -117,232 +63,348 @@ export default {
         matchBrackets: true,
         styleActiveLine: true,
         scrollbarStyle: "overlay",
-        lint: true,
         dragDrop: false,
         extraKeys: {
-          "Ctrl-S": function() {
-            self.saveChanges();
-          },
-          "Ctrl-O": function() {
-            self.open();
-          },
-          "Ctrl-R": function() {
-            self.execute();
-          },
-          Tab: function(cm) {
-            cm.replaceSelection("  ", "end");
-          },
-          "Ctrl-/": function(cm) {
-            cm.execCommand("toggleComment");
-          },
-          F11: function(cm) {
-            console.log("m");
-            cm.setOption("fullScreen", !cm.getOption("fullScreen"));
-          },
-          Esc: function(cm) {
-            cm.setOption("fullScreen", false);
-          }
+          Tab: cm => cm.replaceSelection("  ", "end"),
+          "Ctrl-/": "toggleComment",
+          "Cmd-/": "toggleComment",
+          "Ctrl-Space": showSuggestions,
+          // Those of the page, see onKey. CodeMirror shouldn't use them too
+          "Ctrl-Enter": () => {},
+          "Cmd-Enter": () => {},
+          F11: cm => cm.setOption("fullScreen", !cm.getOption("fullScreen")),
+          Esc: cm => cm.setOption("fullScreen", false)
         }
       },
-      cmCursorPos: {
-        line: 1,
-        ch: 0
-      },
-      executedOnce: false,
-
-      showLexical: localStorage.getItem("showLexical") === "true",
-      showDownload: false,
-      downloadFileName: "",
+      code,
+      savedCode: code,
+      // The last program that also exists as a file on the visitor's computer
+      fileCode: null,
       filename: localStorage.getItem("name") || "Untitled",
+      cursor: { line: 1, column: 1 },
+
+      tab: TERMINAL,
+      status: "idle", // see Terminal.vue
+      lines: [],
       errors: [],
-      cacheCode: localStorage.getItem("code")
+      warnings: [],
+      tokens: [],
+      wat: "",
+
+      formatting: false,
+      notice: "",
+      showNotice: false,
+      showDownload: false,
+      downloadFileName: ""
     };
   },
   computed: {
-    errorCount() {
-      return this.errors.length;
+    editor() {
+      return this.$refs.codemirror.codemirror;
+    },
+    problems() {
+      return this.errors.concat(this.warnings);
     },
     filenameWithType() {
       return `${this.filename}.myth`;
     },
+    compiling() {
+      return this.status === "compiling";
+    },
+    running() {
+      return this.status === "running" || this.status === "waiting";
+    },
     hasChanges() {
-      return this.cacheCode !== this.code;
+      return this.savedCode !== this.code;
     }
   },
   methods: {
-    toggleLexical() {
-      this.showLexical = !this.showLexical;
-      localStorage.setItem("showLexical", this.showLexical);
+    suggestWhileTyping,
+
+    /** Send the program to the server, to "execute", "check" or "format" it. */
+    async ask(action) {
+      try {
+        const { data } = await this.axios.post(
+          `/api/lexxer/${action}/`,
+          { raw_data: this.code },
+          // A request that is refused still explains why in its errors
+          { validateStatus: status => status === 200 || status === 400 }
+        );
+        return data;
+      } catch (error) {
+        const message = `The compiler can't be reached (${error.message})`;
+        return {
+          errors: [{ code: "server", line: 0, char_line: 0, message }],
+          warnings: [],
+          data: null
+        };
+      }
     },
-    toggleLineComment() {
-      this.$refs.codemirror.codemirror.execCommand("toggleComment");
+
+    // Checking and formatting
+
+    /** CodeMirror calls this when someone stops typing. */
+    async lint(source, show, options, cm) {
+      const isEmpty = !source.trim();
+      const { errors, warnings } = isEmpty
+        ? { errors: [], warnings: [] }
+        : await this.ask("check");
+      // Too late, there is a newer check on its way
+      if (cm.getValue() !== source) return;
+      this.errors = errors;
+      this.warnings = warnings;
+      show(
+        cm,
+        this.problems
+          .filter(problem => problem.line)
+          .map(problem => toAnnotation(cm, problem))
+      );
     },
-    resetTables() {
+    async format() {
+      if (this.formatting) return;
+      const source = this.code;
+      this.formatting = true;
+      const { errors, data } = await this.ask("format");
+      this.formatting = false;
+      if (this.code !== source) return;
+      if (errors.length) {
+        this.errors = errors;
+        this.warnings = [];
+        this.tab = PROBLEMS;
+        this.tell("Fix these first, then format");
+      } else if (data.formatted === source) {
+        this.tell("Already tidy");
+      } else {
+        this.replaceSpacing(data.formatted);
+        this.tell("Formatted");
+      }
+    },
+    /** Show the same program with other spacing, and the cursor in place. */
+    replaceSpacing(formatted) {
+      const cm = this.editor;
+      const { left, top } = cm.getScrollInfo();
+      const solid = text => text.replace(/\s/g, "").length;
+      let ahead = solid(cm.getRange({ line: 0, ch: 0 }, cm.getCursor()));
+      let index = 0;
+      for (; ahead > 0; index++) ahead -= solid(formatted[index]);
+      cm.operation(() => {
+        cm.setValue(formatted);
+        cm.setCursor(cm.posFromIndex(index), null, { scroll: false });
+        cm.scrollTo(left, top);
+      });
+    },
+
+    // Compiling and running
+
+    async execute() {
+      if (this.compiling) return;
+      this.stop();
+      this.clearResults();
+      this.status = "compiling";
+      this.tab = TERMINAL;
+      const name = this.filenameWithType;
+      const { errors, warnings, data } = await this.ask("execute");
+
+      this.errors = errors;
+      this.warnings = warnings;
+      const steps = data ? data.steps : [];
+      this.lines = [
+        { kind: "note", text: `Compiling ${name}` },
+        ...steps.map(step => ({ kind: "step", ...step }))
+      ];
+      if (data) {
+        this.tokens = Object.freeze(data.lexical);
+        this.wat = data.wat || "";
+      }
+      if (errors.length) return this.showErrors(errors);
+
+      this.lines.push({ kind: "note", text: `Running ${name}` });
+
+      const wasm = Uint8Array.from(atob(data.wasm), char =>
+        char.charCodeAt(0)
+      );
+      this.program = new Program(wasm, {
+        onLines: lines => {
+          this.lines = this.lines.concat(Object.freeze(lines));
+        },
+        onResult: this.finish
+      });
+      this.status = "running";
+      this.program.start();
+    },
+    showErrors(errors) {
+      this.status = "failed";
+      const shown = errors.slice(0, MAX_ERRORS).map(error => ({
+        ...error,
+        kind: "error",
+        text: this.withLine(error)
+      }));
+      const more = errors.length - shown.length;
+      if (more) {
+        shown.push({ kind: "error", text: `And ${more} more, see Problems` });
+      }
+      this.lines = this.lines.concat(shown, {
+        kind: "note",
+        text: "Not run, because it didn't compile."
+      });
+    },
+    withLine({ line, message }) {
+      return line ? `Line ${line}: ${message}` : message;
+    },
+    finish({ type, message, line, char_line }) {
+      this.status = type;
+      if (type !== "failed") return;
+      const error = { code: "runtime", line, char_line, message };
+      this.errors = [error];
+      this.lines = this.lines.concat({
+        ...error,
+        kind: "error",
+        text: this.withLine(error)
+      });
+    },
+    answer(text) {
+      this.status = "running";
+      this.program.answer(text);
+    },
+    stop() {
+      if (this.program) this.program.stop();
+      if (this.running) this.status = "stopped";
+    },
+    clearResults() {
+      this.lines = [];
       this.errors = [];
-      this.lexical = [];
-      this.executedOnce = false;
-      this.$refs.codemirror.codemirror.clearHistory();
+      this.warnings = [];
+      this.tokens = [];
+      this.wat = "";
+    },
+
+    // Files
+
+    /** This page keeps one program, so ask before that one is lost. */
+    mayReplace() {
+      const hasCopy =
+        !this.code.trim() ||
+        this.code === this.fileCode ||
+        EXAMPLES.some(({ code }) => code === this.code);
+      return (
+        hasCopy ||
+        confirm(
+          `This page keeps one program at a time. Replace ${this.filenameWithType}?\n\n` +
+            "Download it first if you want to keep it."
+        )
+      );
+    },
+    load(name, code) {
+      this.stop();
+      this.clearResults();
+      this.status = "idle";
+      this.tab = TERMINAL;
+      this.rename(name);
+      this.code = unixLines(code);
+      this.editor.setValue(this.code);
+      this.editor.clearHistory();
+      this.editor.focus();
+      this.store();
+    },
+    rename(name) {
+      this.filename = name;
+      localStorage.setItem("name", name);
+    },
+    store() {
+      localStorage.setItem("code", this.code);
+      this.savedCode = this.code;
+    },
+    saveChanges() {
+      this.store();
+      this.tell("Saved in this browser");
     },
     newCode() {
-      const promptResponse = confirm(
-        "Are you sure you want to create new program?"
-      );
+      if (this.mayReplace()) this.load("Untitled", "");
+    },
+    open() {
+      if (this.mayReplace()) this.$refs.fileUpload.click();
+    },
+    uploadFile() {
+      const file = this.$refs.fileUpload.files[0];
+      // Forget the choice, so the same file can be opened again
+      const forget = () => (this.$refs.fileUpload.value = "");
+      if (!file || !file.name.endsWith(".myth")) return forget();
 
-      if (!promptResponse) return;
-      this.$refs.codemirror.codemirror.setValue("");
-      this.resetTables();
-      this.filename = "Untitled";
-      localStorage.setItem("name", this.filename);
-      this.cacheCode = "";
-      this.saveChanges(false);
-    },
-    showErrorLine(line, ch) {
-      this.$refs.codemirror.codemirror.focus();
-      this.$refs.codemirror.codemirror.setCursor({
-        line: line - 1,
-        ch: ch - 1
-      });
-    },
-    highlight(cursor) {
-      const { ch, line } = cursor.getCursor();
-      this.cmCursorPos = Object.assign({}, this.cmCursorPos, {
-        ch,
-        line: line + 1
-      });
-    },
-    saveChanges(notif = true) {
-      localStorage.setItem("code", this.code);
-      this.cacheCode = this.code;
-      if (notif) this.saved = true;
-    },
-    download() {
-      const file = new File(
-        [this.code],
-        `${this.downloadFileName.trim() || "Untitled"}.myth`,
-        {
-          type: "text/plain;charset=utf-8"
-        }
-      );
-      saveAs(file);
-      this.saveChanges(false);
-      this.closeDownloadModal();
+      const reader = new FileReader();
+      reader.onload = () => {
+        this.load(file.name.slice(0, -".myth".length), reader.result);
+        this.fileCode = this.code;
+        forget();
+      };
+      reader.readAsText(file);
     },
     askFileName() {
       this.downloadFileName = this.filename;
       this.showDownload = true;
     },
-    closeDownloadModal() {
-      this.showDownload = false;
-      this.downloadFileName = this.filename;
-    },
-    open() {
-      this.$refs.fileUpload.click();
-    },
-    execute() {
-      this.loading = true;
-      this.lexicalData = [];
-      setTimeout(async () => {
-        const raw_data = this.code;
-        const splittedData = raw_data
-          .replaceAll("\n", " \n")
-          .split("\n")
-          .map(line => line.trim());
-        const lines = splittedData.indexOf(splittedData.find(Boolean));
-
-        const start_line = lines > 0 ? lines + 1 : 1;
-
-        const endpoint = `${process.env.VUE_APP_API}/api/lexxer/execute/`;
-
-        const response = await this.axios.post(endpoint, {
-          raw_data,
-          start_line
-        });
-
-        const { success, data = [], errors = [] } = response.data;
-
-        this.loading = false;
-
-        console.log(response.data);
-        //if (success) {
-          this.lexicalData = [...data["lexical"]];
-        //  this.errors = [];
-        //} else {
-        //  this.lexicalData = [];
-          this.errors = [...errors];
-        //}
-
-        if (!this.executedOnce) this.executedOnce = true;
-      }, 500);
-    },
-    uploadFile() {
-      const files = this.$refs.fileUpload.files[0];
-      const splitFileName = files.name.split(".");
-      const name = splitFileName.slice(0, splitFileName.length - 1).join(".");
-      const type = splitFileName[splitFileName.length - 1];
-
-      if (type !== "myth") return;
-
-      this.filename = name;
-      localStorage.setItem("name", name);
-
-      const self = this;
-      const fr = new FileReader();
-      fr.onload = function() {
-        self.$refs.codemirror.codemirror.setValue(fr.result);
-        self.cacheCode = fr.result;
-        self.resetTables();
-        self.saveChanges(false);
-      };
-      fr.readAsText(self.$refs.fileUpload.files[0]);
-    },
-    setFullScreen() {
-      this.$refs.codemirror.codemirror.setOption(
-        "fullScreen",
-        !this.$refs.codemirror.codemirror.getOption("fullScreen")
+    download() {
+      this.rename(this.downloadFileName.trim() || "Untitled");
+      saveAs(
+        new File([this.code], this.filenameWithType, {
+          type: "text/plain;charset=utf-8"
+        })
       );
-      this.$refs.codemirror.codemirror.focus();
+      this.store();
+      this.fileCode = this.code;
+      this.showDownload = false;
     },
-    _keyListener(e) {
-      if (e.key === "s" && (e.ctrlKey || e.metaKey)) {
-        this.saveChanges();
-        e.preventDefault();
-      }
-      if (e.key === "o" && (e.ctrlKey || e.metaKey)) {
-        this.open();
-        e.preventDefault();
-      }
-      if (e.key === "r" && (e.ctrlKey || e.metaKey)) {
-        this.execute();
-        e.preventDefault();
-      }
+
+    // Moving around
+
+    tell(notice) {
+      this.notice = notice;
+      this.showNotice = true;
+    },
+    locate({ line, char_line }) {
+      if (!line) return;
+      this.editor.focus();
+      this.editor.setCursor({ line: line - 1, ch: char_line - 1 });
+    },
+    showCursor(cm) {
+      const { line, ch } = cm.getCursor();
+      this.cursor = { line: line + 1, column: ch + 1 };
+    },
+    onKey(event) {
+      const { code, key, ctrlKey, metaKey, shiftKey, altKey } = event;
+      const actions = {
+        s: this.saveChanges,
+        o: this.open,
+        r: this.execute,
+        Enter: this.execute
+      };
+      const action =
+        ctrlKey || metaKey
+          ? !shiftKey && !altKey && actions[key]
+          : shiftKey && altKey && code === "KeyF" && this.format;
+      if (!action) return;
+      event.preventDefault();
+      action();
     }
   },
   watch: {
-    downloadFileName(val) {
-      const patt = new RegExp(/[~"#%&*:<>?/\\{|}]+/g);
-      const res = patt.test(val);
-      this.$nextTick(() => {
-        if (res)
-          this.downloadFileName = this.downloadFileName.substring(
-            0,
-            val.length - 1
-          );
-      });
-    }
-  },
-  filters: {
-    truncate: function(value) {
-      const [name, type] = value.split(".");
-      if (name.length <= 24) return value;
-
-      return `${name.substring(0, 24)}....${type}`;
+    downloadFileName(name) {
+      // Characters that can't be in the name of a file
+      const allowed = name.replace(/[~"#%&*:<>?/\\{|}]+/g, "");
+      if (allowed !== name) {
+        this.$nextTick(() => (this.downloadFileName = allowed));
+      }
+    },
+    tab(tab) {
+      // A hidden terminal can't scroll
+      if (tab === TERMINAL) this.$refs.terminal.showEnd();
     }
   },
   mounted() {
-    window.addEventListener("keydown", this._keyListener);
-    this.$refs.codemirror.codemirror.clearHistory();
+    window.addEventListener("keydown", this.onKey);
+    this.editor.clearHistory();
   },
   beforeDestroy() {
-    window.removeEventListener("keydown", this._keyListener);
+    window.removeEventListener("keydown", this.onKey);
+    this.stop();
   }
 };

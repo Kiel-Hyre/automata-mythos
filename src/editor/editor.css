@@ -1,0 +1,73 @@
+.vue-codemirror,
+.vue-codemirror .CodeMirror {
+  height: 100%;
+}
+.CodeMirror {
+  font-family: "Fira Mono", monospace;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.cm-s-mbo .CodeMirror-gutters {
+  background: #2c2c2c;
+}
+.cm-s-mbo .CodeMirror-linenumber {
+  color: #a0a0a0;
+}
+.cm-s-mbo .CodeMirror-activeline-background {
+  background: #383936;
+}
+
+.CodeMirror-overlayscroll-horizontal div,
+.CodeMirror-overlayscroll-vertical div {
+  background: #6b6b6b;
+}
+
+/* Mistakes */
+.CodeMirror-lint-mark {
+  background-image: none;
+  text-decoration: underline wavy;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.CodeMirror-lint-mark-error {
+  text-decoration-color: #ff8a80;
+}
+.CodeMirror-lint-mark-warning {
+  text-decoration-color: #ffd54f;
+}
+.CodeMirror-lint-tooltip,
+.CodeMirror-hints {
+  background: #1e1e1e;
+  border: 1px solid #555;
+  border-radius: 4px;
+  color: #eee;
+}
+.CodeMirror-lint-tooltip {
+  padding: 6px 10px;
+  max-width: min(480px, 90vw);
+  font-family: Roboto, sans-serif;
+  font-size: 0.875rem;
+}
+
+/* Suggestions */
+.CodeMirror-hints {
+  padding: 4px;
+  max-width: 94vw;
+  font-family: "Fira Mono", monospace;
+  font-size: 0.875rem;
+}
+.CodeMirror-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 2px 8px;
+  color: #eee;
+}
+li.CodeMirror-hint-active {
+  background: #4a4a4a;
+  color: #fff;
+}
+.mythos-hint-detail {
+  color: #bdbdbd;
+  font-family: Roboto, sans-serif;
+}
