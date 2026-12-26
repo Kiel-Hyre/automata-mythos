@@ -2,4 +2,4 @@ from django.apps import AppConfig
 
 
 class LexxerConfig(AppConfig):
-    name = 'lexxer'
+    name = 'backend.apps.lexxer'
