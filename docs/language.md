@@ -215,7 +215,8 @@ OLYMPUS |<|
 |>|
 ```
 
-- `REWARD` is the type it gives back. Leave it out when there is nothing to
+- `REWARD` is the type it gives back. That can be any type: `GOLD`, `SONG`, your
+  own `CHEST`, or an array like `GOLD[]`. Leave it out when there is nothing to
   give back.
 - `BESTOW value;` ends the quest and gives the value back. `BESTOW;` ends a
   quest that has no `REWARD`.
@@ -245,8 +246,22 @@ ECHO(grid[1][0]);                        ?? 4
 - The size can be any `GOLD`, also one worked out while running, and can't
   change afterwards. [`MEASURE`](#the-basics) tells how many items there are.
 - A quest takes an array of any size with empty brackets:
-  `QUEST sum(GOLD numbers[])`. A quest can't have an array as its `REWARD`, but
-  it can fill one it was given.
+  `QUEST sum(GOLD numbers[])`.
+- A quest gives back a whole array with `[]` after the type in its `REWARD`, or
+  `[][]` for an array of arrays:
+
+```mythos
+QUEST squares(GOLD size) REWARD GOLD[] |<|
+  GOLD found[size];
+  CHRONO (GOLD i PAST 0 FUTURE size - 1) |<| found[i] = i * i; |>|
+  BESTOW found;
+|>|
+
+OLYMPUS |<|
+  GOLD list[] = squares(5);
+  ECHO(list[4]);            ?? 16
+|>|
+```
 
 ## CHEST: your own types
 
@@ -271,6 +286,30 @@ OLYMPUS |<|
   Hero same = ajax;          ?? not a copy: both names are the same Hero
   same.hp = 50;
   ECHO(ajax.hp);             ?? 50
+|>|
+```
+
+An array can hold them too, and every item starts as a new one:
+
+```mythos
+CHEST Hero |<|
+  SONG name;
+  GOLD hp = 100;
+|>|
+
+QUEST makeTeam() REWARD Hero[] |<|
+  Hero team[2];
+  team[0].name = "Ajax";
+  team[1].name = "Nestor";
+  BESTOW team;
+|>|
+
+OLYMPUS |<|
+  Hero team[] = makeTeam();
+  team[1].hp = 40;
+  HERMES (Hero hero IN team) |<|
+    ECHO(hero.name + " " + hero.hp);    ?? Ajax 100 Nestor 40
+  |>|
 |>|
 ```
 

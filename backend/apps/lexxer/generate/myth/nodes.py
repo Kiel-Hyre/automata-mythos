@@ -133,6 +133,7 @@ class Quest(Node):
     name: str
     params: List[Param]
     reward: Optional[TypeName]
+    reward_dims: int
     body: List[Node]
     info: Any = field(default=None, init=False)  # checker
 

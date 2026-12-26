@@ -80,12 +80,7 @@ QUEST score(Sailor crew, Sailor before, SONG captain) |<|
   ECHO("Who came home:");
   show(crew);
 
-  GOLD hps[count(crew)];
-  Sailor sailor = crew;
-  CHRONO (GOLD i PAST 0 FUTURE MEASURE(hps) - 1) |<|
-    hps[i] = sailor.hp;
-    sailor = sailor.next;
-  |>|
+  GOLD hps[] = healths(crew);
   SORT(hps);
 
   SILVER average = SILVER(TOTAL(hps)) / MEASURE(hps);

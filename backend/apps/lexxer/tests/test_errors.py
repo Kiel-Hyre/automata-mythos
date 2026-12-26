@@ -96,6 +96,19 @@ class SyntaxErrorTests(ErrorTestCase):
         self.assertErrors(olympus('') + 'GOLD x;', (4, 1, 'Nothing can come after'))
         self.assertErrors('QUEST f(GOLD a,) |<| |>|' + olympus(''), (1, 16, 'Unexpected'))
 
+    def test_arrays_in_the_wrong_place(self):
+        for quest, *error in [
+            ('QUEST f() REWARD GOLD[3] |<| |>|', 23, 'leave it out and write []'),
+            ('QUEST f(GOLD a[3]) |<| |>|', 16, 'leave it out and write []'),
+            ('QUEST f() REWARD GOLD[] |<| BESTOW {1}; |>|', 36, 'like GOLD list[] = {1, 2};'),
+        ]:
+            with self.subTest(quest):
+                self.assertErrors(quest + '\n' + olympus(''), (1, *error))
+        for body, column in [('f({1});', 3), ('a = {1};', 5), ('GOLD a[1] {1};', 11), ('GOLD a = {1};', 10)]:
+            with self.subTest(body):
+                self.assertErrors(olympus(body), (2, column, 'like GOLD list[] = {1, 2};'))
+        self.assertErrors(olympus('TRIAL (BLESSED) { }'), (2, 17, "Expected '|<|' to open a block"))
+
 
 class SemanticErrorTests(ErrorTestCase):
     code = 'semantic'
@@ -193,6 +206,20 @@ class SemanticErrorTests(ErrorTestCase):
         self.assertErrors('QUEST f() REWARD GOLD |<| BESTOW; |>|\n' + olympus(''), (1, 27, 'must BESTOW a value'))
         self.assertErrors('QUEST f() REWARD GOLD |<| BESTOW "a"; |>|\n' + olympus(''), (1, 34, 'The REWARD of f needs GOLD'))
         self.assertErrors('QUEST f() |<| BESTOW 1; |>|\n' + olympus(''), (1, 15, 'f has no REWARD'))
+        for quest, *error in [
+            ('QUEST f() REWARD GOLD |<| GOLD a[3]; BESTOW a; |>|', 45, 'gives back a GOLD[] array, so write REWARD GOLD[]'),
+            ('QUEST f() REWARD GOLD[] |<| GOLD a[1][1]; BESTOW a; |>|', 50, 'so write REWARD GOLD[][]'),
+            ('QUEST f() REWARD GOLD[] |<| SONG a[1]; BESTOW a; |>|', 47, 'needs GOLD[] but got SONG[]'),
+            ('QUEST f() REWARD GOLD[] |<| BESTOW 1; |>|', 36, 'needs GOLD[] but got GOLD'),
+            ('QUEST f() REWARD GOLD[] |<| BESTOW NONE; |>|', 36, 'Only a CHEST can be NONE, but the REWARD of f is GOLD[]'),
+            ('QUEST f() REWARD GOLD[] |<| |>|', 7, 'f promises a REWARD of GOLD[]'),
+            ('PANDORA GOLD A[] = {1}; QUEST f() REWARD GOLD[] |<| BESTOW A; |>|', 60, "'A' is a PANDORA"),
+        ]:
+            with self.subTest(quest):
+                self.assertErrors(quest + '\n' + olympus(''), (1, *error))
+        self.assertErrors('QUEST f() REWARD GOLD[] |<| GOLD a[1]; BESTOW a; |>|\n'
+            + olympus('GOLD x = f();\nSONG s[] = f();\nECHO(f());'), (3, 6, 'so write GOLD x[]'),
+            (4, 12, 's needs SONG[] but got GOLD[]'), (5, 6, "can't show an array"))
 
     def test_a_reward_must_always_be_given(self):
         for body in ('', 'TRIAL (BLESSED) |<| BESTOW 1; |>|',

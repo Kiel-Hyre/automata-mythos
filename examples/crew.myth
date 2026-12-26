@@ -33,6 +33,17 @@ QUEST count(Sailor first) REWARD GOLD |<|
   BESTOW 1 + count(first.next);
 |>|
 
+?? A REWARD can be a whole array. Here it has the hp of everyone.
+QUEST healths(Sailor first) REWARD GOLD[] |<|
+  GOLD hps[count(first)];
+  Sailor sailor = first;
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(hps) - 1) |<|
+    hps[i] = sailor.hp;
+    sailor = sailor.next;
+  |>|
+  BESTOW hps;
+|>|
+
 ?? HYDRA compares one value with each HEAD. CHOP ends a HEAD.
 QUEST arm(Sailor sailor, SONG letter) |<|
   HYDRA (letter) |<|

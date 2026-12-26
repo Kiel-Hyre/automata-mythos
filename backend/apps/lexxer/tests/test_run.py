@@ -314,6 +314,69 @@ class QuestTests(RunTestCase):
         self.assertPrints('QUEST half(SILVER n) REWARD SILVER |<| TRIAL (n == 0) |<| BESTOW 0; |>| BESTOW n / 2; |>|\n'
             + olympus('ECHO(half(5)); ECHO(half(0));'), '2.5', '0.0')
 
+    def test_a_reward_of_every_type(self):
+        self.assertPrints('''
+            CHEST Hero |<| SONG name = "Ajax"; GOLD bag[2]; |>|
+            QUEST gold() REWARD GOLD |<| BESTOW 1; |>|
+            QUEST silver() REWARD SILVER |<| BESTOW 1.5; |>|
+            QUEST song() REWARD SONG |<| BESTOW "one" + 1; |>|
+            QUEST fate() REWARD FATE |<| BESTOW BLESSED; |>|
+            QUEST hero() REWARD Hero |<| Hero h; BESTOW h; |>|
+            QUEST golds() REWARD GOLD[] |<| GOLD a[] = {1, 2}; BESTOW a; |>|
+            QUEST silvers() REWARD SILVER[] |<| SILVER a[] = {1, 2.5}; BESTOW a; |>|
+            QUEST songs() REWARD SONG[] |<| SONG a[] = {"a" + 1, "b" + 2}; BESTOW a; |>|
+            QUEST fates() REWARD FATE[] |<| FATE a[] = {CURSED, BLESSED}; BESTOW a; |>|
+            QUEST heroes(GOLD size) REWARD Hero[] |<|
+              Hero team[size];
+              CHRONO (GOLD i PAST 0 FUTURE size - 1) |<| team[i].name += i; team[i].bag[1] = i; |>|
+              BESTOW team;
+            |>|
+            QUEST grid() REWARD GOLD[][] |<| GOLD a[2][2] = {{1, 2}, {3, 4}}; BESTOW a; |>|
+            QUEST teams() REWARD Hero[][] |<| Hero a[2][2]; a[1][0].name = "Nestor"; BESTOW a; |>|
+            ''' + olympus('''
+            ECHO(gold() + " " + silver() + " " + song() + " " + fate() + " " + hero().name);
+            ECHO(golds()[1] + " " + silvers()[1] + " " + songs()[1] + " " + fates()[1] + " " + heroes(3)[2].name);
+            ECHO(grid()[1][0] + " " + teams()[1][0].name + " " + heroes(2)[1].bag[1]);
+            Hero team[] = heroes(2);
+            HERMES (Hero h IN team) |<| ECHO(h.name); |>|
+            GOLD row[] = grid()[1];
+            ECHO(row[1]);
+            '''), '1 1.5 one1 BLESSED Ajax', '2 2.5 b2 BLESSED Ajax2', '3 Nestor 1', 'Ajax0', 'Ajax1', '4')
+
+    def test_using_a_whole_array_from_a_quest(self):
+        self.assertPrints('''
+            SUMMON "basics";
+            QUEST upTo(GOLD n) REWARD GOLD[] |<|
+              ECHO("make " + n);
+              GOLD a[n];
+              CHRONO (GOLD i PAST 0 FUTURE n - 1) |<| a[i] = i + 1; |>|
+              BESTOW a;
+            |>|
+            QUEST same(GOLD a[]) REWARD GOLD[] |<| BESTOW a; |>|
+            QUEST joined(SONG a[], SONG b[]) REWARD SONG[] |<|
+              SONG all[MEASURE(a) + MEASURE(b)];
+              CHRONO (GOLD i PAST 0 FUTURE MEASURE(a) - 1) |<| all[i] = a[i]; |>|
+              CHRONO (GOLD i PAST 0 FUTURE MEASURE(b) - 1) |<| all[MEASURE(a) + i] = b[i]; |>|
+              BESTOW all;
+            |>|
+            QUEST line(GOLD from, GOLD to) REWARD SONG[] |<|
+              SONG one[] = {"n" + from};
+              TRIAL (from == to) |<| BESTOW one; |>|
+              BESTOW joined(line(from, (from + to) / 2), line((from + to) / 2 + 1, to));
+            |>|
+            ''' + olympus('''
+            GOLD total;
+            HERMES (GOLD n IN upTo(3)) |<| total += n; |>|
+            ECHO(total + " " + MEASURE(upTo(0)));
+            GOLD a[] = upTo(2);
+            same(a)[0] = 50;
+            GEMINI(same(a))[1] = 60;
+            ECHO(a[0] + " " + a[1]);
+            SONG s; HERMES (SONG part IN line(1, 9)) |<| s += part; |>| ECHO(s);
+            '''), 'make 3', 'make 0', '6 0', 'make 2', '50 2', 'n1n2n3n4n5n6n7n8n9')
+        self.assertFails('QUEST f() REWARD GOLD[] |<| GOLD a[2]; BESTOW a; |>|\n' + olympus('ECHO(f()[2]);'),
+            'no item 2', 3)
+
     def test_a_quest_can_replace_a_built_in_one(self):
         self.assertPrints('QUEST MEASURE(GOLD n) REWARD GOLD |<| BESTOW n * 2; |>|\n'
             + olympus('ECHO(MEASURE(4));'), '8')

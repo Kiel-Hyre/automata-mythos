@@ -105,7 +105,7 @@ class MythSyntax:
 
     def p_quest(self, p):
         '''quest : QUEST ID OPPAR parameters CLPAR reward block'''
-        p[0] = n.Quest(*self.at(p, 2), p[2], p[4], p[6], p[7])
+        p[0] = n.Quest(*self.at(p, 2), p[2], p[4], *p[6], p[7])
 
     def p_parameters(self, p):
         '''parameters : parameterList
@@ -127,9 +127,9 @@ class MythSyntax:
         p[0] = p[1] + 1 if len(p) == 4 else 0
 
     def p_reward(self, p):
-        '''reward : REWARD dataType
+        '''reward : REWARD dataType emptyDims
                   | empty'''
-        p[0] = p[2] if len(p) == 3 else None
+        p[0] = (p[2], p[3]) if len(p) == 4 else (None, 0)
 
     # Declarations
 
@@ -411,6 +411,13 @@ class MythSyntax:
         last = getattr(last, 'after', last)
         line = last.lineno if last else 1
         char_line = last.char_line + len(last.value) if last else 1
+
+        if token and token.type == 'OPCURL' and not wanted & {'OPCOLUMN', 'CLCOLUMN', 'OLYMPUS'}:
+            raise MythError('{ } can only fill an array where it gets its name, like '
+                'GOLD list[] = {1, 2};', SYNTAX, token.lineno, token.char_line)
+        if token and wanted == {'CLBRACK'} and last.type == 'OPBRACK':
+            raise MythError('Any size fits here, so leave it out and write []',
+                SYNTAX, token.lineno, token.char_line)
 
         # Where a block could end, nothing is missing: the token is just wrong.
         missing = None

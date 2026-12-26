@@ -118,7 +118,7 @@ class Checker:
         for quest in program.quests:
             self.file = quest.file
             quest.info = QuestInfo(quest, [self.param_type(p) for p in quest.params],
-                self.type_from(quest.reward) if quest.reward else NOTHING)
+                array_of(self.type_from(quest.reward), quest.reward_dims) if quest.reward else NOTHING)
 
         # In order, so a global can only use the ones written above it.
         for var in program.globals:
@@ -534,7 +534,13 @@ class Checker:
         elif node.value is None:
             self.error(node, f'{self.quest.name} must BESTOW a value of type {self.quest.reward}')
         else:
-            node.value = self.convert(node.value, self.quest.reward, f'The REWARD of {self.quest.name}')
+            found, reward = self.expr(node.value), self.quest.reward
+            if isinstance(found, ArrayType) and found != reward and innermost(found) == innermost(reward):
+                brackets = '[]' * str(found).count('[]')
+                self.error(node.value, f'This gives back a {found} array, so write '
+                    f'REWARD {self.quest.node.reward.name}{brackets}')
+                return
+            node.value = self.convert(node.value, reward, f'The REWARD of {self.quest.name}', checked=True)
             self.hand_over(node.value, None)
 
     # Expressions
@@ -556,7 +562,7 @@ class Checker:
         if found is NOTHING:
             self.error(node, f'{node.name} has no REWARD, so it has no value to use')
         elif found is NONE:
-            self.error(node, f'Only a CHEST can be NONE, but {what} is {wanted}')
+            self.error(node, f'Only a CHEST can be NONE, but {what.replace("The ", "the ")} is {wanted}')
         else:
             tip = {(SILVER, GOLD): '. Use GOLD(...) to drop the decimals',
                 (SONG, GOLD): '. Use GOLD(...) to convert it',
