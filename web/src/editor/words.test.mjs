@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { check } from "../../myth/compiler.mjs";
+import { check } from "../../../myth/compiler.mjs";
 import {
   lineForSummon,
   mainFile,
@@ -15,7 +15,7 @@ import {
 } from "./words.mjs";
 
 const equal = assert.deepStrictEqual;
-const myth = new URL("../../myth/", import.meta.url);
+const myth = new URL("../../../myth/", import.meta.url);
 const read = path => readFileSync(new URL(path, myth), "utf8");
 const LIBRARY = Object.fromEntries(
   readdirSync(new URL("library/", myth), { recursive: true })

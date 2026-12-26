@@ -1,5 +1,12 @@
 # Changes
 
+## Not released yet
+
+- Everything of the web page is in the folder `web` now: the Vue code, the Django
+  server and their settings. `myth` is still a folder of its own. When you already
+  had a copy, move your `.env` and `db.sqlite3` to `web`, and run `yarn` and
+  `yarn build` in there once.
+
 ## 1.1.0
 
 ### New

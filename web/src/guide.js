@@ -4,7 +4,7 @@ import { marked } from "marked";
 import { hasOlympus } from "@/editor/words.mjs";
 
 const read = require.context(
-  "../docs",
+  "../../docs",
   false,
   /(tutorial|language|editor|compiler)\.md$/
 );

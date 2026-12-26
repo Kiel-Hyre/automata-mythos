@@ -17,13 +17,20 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
+          cache-dependency-path: web/requirements.txt
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pip install -r requirements.txt
-      - run: cp development.env .env
       - run: npm test
+        working-directory: myth
+      - run: npm test
+        working-directory: web
+      - run: pip install -r requirements.txt
+        working-directory: web
+      - run: cp development.env .env
+        working-directory: web
       - run: python manage.py test
+        working-directory: web
 
   build:
     runs-on: ubuntu-latest
@@ -33,5 +40,8 @@ jobs:
         with:
           node-version: 22
           cache: yarn
+          cache-dependency-path: web/yarn.lock
       - run: yarn install --frozen-lockfile
+        working-directory: web
       - run: yarn build
+        working-directory: web
