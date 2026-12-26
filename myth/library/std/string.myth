@@ -167,7 +167,7 @@ QUEST joinPart(SONG pieces[], SONG separator, GOLD first, GOLD last) REWARD SONG
 |>|
 
 QUEST findFrom(SONG all[], SONG wanted[], GOLD start) REWARD GOLD |<|
-  CHRONO (GOLD at PAST start FUTURE MEASURE(all) - MEASURE(wanted)) |<|
+  CHRONO (GOLD at PAST GREATEST(start, 0) FUTURE MEASURE(all) - MEASURE(wanted)) |<|
     TRIAL (isAt(all, wanted, at)) |<|
       BESTOW at;
     |>|

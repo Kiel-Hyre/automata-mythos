@@ -7,9 +7,10 @@ export class Program {
    * @param {(answer: object) => void} onCompiled the same as compile/ answers,
    *   once, before anything else
    * @param {(lines: {kind: string, text: string}[]) => void} onLines
-   * @param {() => void} onOffer it waits for an answer
+   * @param {(message: object) => void} onOffer it waits for an answer. saved
+   *   has the files that it changed up to now
    * @param {(result: {type: string}) => void} onEnd "done", or "failed" with a
-   *   message, file, line and char_line. saved has the files that it changed
+   *   message, file, line and char_line, and also with saved
    */
   constructor({ onCompiled, onLines, onOffer, onEnd }) {
     Object.assign(this, { onCompiled, onLines, onOffer, onEnd });
@@ -57,7 +58,7 @@ export class Program {
           this.id = message.run;
           this.onCompiled(message);
           if (!this.id) this.isEnded = true;
-        } else if (type === "offer") this.onOffer();
+        } else if (type === "offer") this.onOffer(message);
         else this.end({ type, ...message });
       }
     }

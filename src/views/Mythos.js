@@ -248,7 +248,7 @@ export default {
           `/api/lexxer/${action}/`,
           this.request(file),
           // A request that is refused still explains why in its errors
-          { validateStatus: status => status === 200 || status === 400 }
+          { validateStatus: status => [200, 400, 503].includes(status) }
         );
         return data;
       } catch (error) {
@@ -363,7 +363,7 @@ export default {
             { kind: "note", text: `Running ${pathOf(main.name)}` },
             {
               kind: "command",
-              text: "node --permission myth/runner/main.mjs",
+              text: "node --permission myth/locked.mjs",
               detail: "runs the WebAssembly on the server"
             }
           );
@@ -371,7 +371,8 @@ export default {
         onLines: lines => {
           this.lines = this.lines.concat(Object.freeze(lines));
         },
-        onOffer: () => {
+        onOffer: ({ saved }) => {
+          this.keepSaved(saved);
           this.status = "waiting";
         },
         onEnd: result => {
