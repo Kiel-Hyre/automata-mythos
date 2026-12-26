@@ -29,9 +29,14 @@ class Command(BaseCommand):
                 source = formatted
                 self.stderr.write(f'{path}: formatted')
 
-        result = compile_source(source)
+        # What it SUMMONs is looked for in the same folder
+        files = {
+            other.stem: other.read_text(encoding='utf-8', errors='replace')
+            for other in path.parent.glob('*.myth') if other != path}
+        result = compile_source(source, path.stem, files)
         for problem in result.errors + result.warnings:
-            self.stderr.write(f'{path}:{problem!r}')
+            place = path.with_stem(problem.file) if problem.file else path
+            self.stderr.write(f'{place}:{problem!r}')
         if result.errors:
             raise CommandError(f'{len(result.errors)} error(s)')
         if options['wat']:

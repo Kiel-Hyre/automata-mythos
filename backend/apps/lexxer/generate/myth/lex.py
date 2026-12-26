@@ -38,6 +38,7 @@ reserved_words = {
     "SLAIN": 'SLAIN',
     "SONG": 'SONG',
     "STOP": 'STOP',
+    "SUMMON": 'SUMMON',
     "TRIAL": 'TRIAL',
     "VERDICT": 'VERDICT'
 }

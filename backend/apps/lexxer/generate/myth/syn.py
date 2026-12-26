@@ -30,6 +30,7 @@ TIPS = {
     'SLAIN': 'SLAIN can only be used once, at the end of a HYDRA block',
     'QUEST': 'A QUEST must be written before OLYMPUS, outside any other block',
     'CHEST': 'A CHEST must be written before OLYMPUS, outside any other block',
+    'SUMMON': 'SUMMON must be written before OLYMPUS, outside any other block',
 }
 
 
@@ -52,12 +53,13 @@ class MythSyntax:
     # Program
 
     def p_program(self, p):
-        '''program : globals OLYMPUS block'''
-        groups = {n.Chest: [], n.Quest: [], n.Var: []}
+        '''program : globals OLYMPUS block
+                   | globals'''
+        groups = {n.Summon: [], n.Chest: [], n.Quest: [], n.Var: []}
         for item in p[1]:
             groups[type(item)].append(item)
-        p[0] = n.Program(*self.at(p, 2), groups[n.Chest], groups[n.Quest],
-            groups[n.Var], p[3])
+        place, body = (self.at(p, 2), p[3]) if len(p) == 4 else ((1, 1), None)
+        p[0] = n.Program(*place, *groups.values(), body)
 
     def p_globals(self, p):
         '''globals : globals global
@@ -73,6 +75,10 @@ class MythSyntax:
         '''global : declaration
                   | pandora'''
         p[0] = p[1].vars
+
+    def p_global_summon(self, p):
+        '''global : SUMMON TEXT SEMICOLON'''
+        p[0] = [n.Summon(*self.at(p, 2), file_name(p[2]))]
 
     def p_global_empty(self, p):
         '''global : SEMICOLON'''
@@ -365,6 +371,13 @@ class MythSyntax:
                  | ID OPPAR CLPAR'''
         p[0] = n.Call(*self.at(p, 1), p[1], p[3] if len(p) == 5 else [])
 
+    def p_place_convert(self, p):
+        '''place : GOLD OPPAR expression CLPAR
+                 | SILVER OPPAR expression CLPAR
+                 | SONG OPPAR expression CLPAR
+                 | FATE OPPAR expression CLPAR'''
+        p[0] = n.Call(*self.at(p, 1), p[1], [p[3]])
+
     def p_place_index(self, p):
         '''place : place OPBRACK expression CLBRACK'''
         p[0] = n.Index(*self.at(p, 2), p[1], p[3])
@@ -397,9 +410,7 @@ class MythSyntax:
             missing = next((t for t in REPAIRS if t in wanted), None)
 
         if token is None:
-            if 'OLYMPUS' in wanted:
-                message = 'The program needs an OLYMPUS |<| ... |>| block'
-            elif missing:
+            if missing:
                 message = f"Missing '{REPAIRS[missing]}' at the end of the program"
             else:
                 message = "The program ended too early. Is a block missing its '|>|'?"
@@ -438,11 +449,16 @@ class MythSyntax:
         if 'OLYMPUS' in wanted:
             if token.type == 'OPCOLUMN':
                 return "OLYMPUS keyword is missing before '|<|'"
-            return (f"{token.value!r} can't be used here. Only declarations, CHESTs "
-                    'and QUESTs can come before the OLYMPUS block')
+            return (f"{token.value!r} can't be used here. Only declarations, CHESTs, "
+                    'QUESTs and SUMMONs can come before the OLYMPUS block')
+        if wanted == {'TEXT'}:
+            return 'SUMMON needs the name of a file, like SUMMON "basics";'
+        for word in ('++', '--'):
+            if word in self.just_read:
+                return f'Mythos has no {word}. Write x {word[0]}= 1; instead'
         if 'NUM' in wanted and 'CLCOLUMN' not in wanted:
             return f'Expected a value but found {token.value!r}'
-        if wanted == {'ID'}:
+        if 'ID' in wanted and wanted <= {'ID', 'OPPAR'}:
             reserved = ', which is a reserved word' if token.type in RESERVED_WORDS_LIST else ''
             return f'Expected a name but found {token.value!r}{reserved}'
         if wanted == {'OPCOLUMN'}:
@@ -474,6 +490,8 @@ class MythSyntax:
         """Next token for the parser. ``last_token`` is the one before it."""
         self.last_token = self.next_token
         self.next_token = self.pending.popleft() if self.pending else None
+        if self.next_token:
+            self.just_read = (self.just_read + self.next_token.value)[-3:]
         return self.next_token
 
     def input(self, data):
@@ -484,12 +502,18 @@ class MythSyntax:
         self.ERROR_LIST = []
         self.last_token = self.next_token = None
         self.pending = deque(tokens)
+        self.just_read = ''  # the last characters, for explain
         tree = None
         try:
             tree = self.parser.parse(lexer=self)
         except MythError as error:
             self.ERROR_LIST.append(error)
         return (None if self.ERROR_LIST else tree), self.ERROR_LIST
+
+
+def file_name(text):
+    """SUMMON "heroes"; and SUMMON "heroes.myth"; mean the same."""
+    return text[1:-1].removesuffix('.myth')
 
 
 def unescape(text):

@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from . import nodes as n
 from .check import constant_number
 from .datatypes import (
-    FATE, GOLD, NONE, NOTHING, SILVER, SONG, ArrayType, ChestType
+    FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, ArrayType, ChestType
 )
 from .runtime import DATA_START, FAILURES, SCRATCH_END, load_runtime
 from .wasm import Function, Module
@@ -20,8 +20,10 @@ COMPARE = {'==': 'eq', '!=': 'ne', '<': 'lt', '>': 'gt', '<=': 'le', '>=': 'ge'}
 
 class CodeGenerator:
 
-    def __init__(self, program):
+    def __init__(self, program, files):
         self.program = program
+        self.files = files  # names, the main one first
+        self.file = files[0]  # the one that code is being made for
         self.module = Module()
         self.function = None
         self.names = {}  # Symbol -> its WebAssembly name
@@ -43,7 +45,9 @@ class CodeGenerator:
         quests = [self.quest(quest) for quest in self.program.quests]
         with self.building(Function('$main')) as main:
             for var in self.program.globals:
+                self.file = var.file
                 self.initialise(var)
+            self.file = self.files[0]
             self.block(self.program.body)
 
         module.functions = runtime + list(self.makers.values()) + quests + [main]
@@ -65,13 +69,13 @@ class CodeGenerator:
         return f'${name}_{self.label_count}'
 
     @contextmanager
-    def building(self, function):
+    def building(self, function, file=None):
         """Send ``emit`` to another function for a while."""
-        outer = self.function, self.exits
-        self.function, self.exits = function, []
+        outer = self.function, self.exits, self.file
+        self.function, self.exits, self.file = function, [], file or self.file
         self.function.free = []  # temporary locals that can be used again
         yield function
-        self.function, self.exits = outer
+        self.function, self.exits, self.file = outer
 
     def local(self, name, wasm):
         name = f'${name}_{len(self.function.params) + len(self.function.locals)}'
@@ -90,7 +94,8 @@ class CodeGenerator:
         free.append(found)
 
     def position(self, node):
-        self.emit('i32.const', node.line)
+        # The file goes in the upper bits, see mythos.mjs
+        self.emit('i32.const', self.files.index(self.file) << 20 | node.line)
         self.emit('i32.const', node.char_line)
 
     def song(self, text):
@@ -113,7 +118,7 @@ class CodeGenerator:
             params.append((f'${param.name}_{i}', param.symbol.type.wasm))
         reward = quest.info.reward
         function = Function(f'$quest_{quest.name}', params, reward.wasm)
-        with self.building(function):
+        with self.building(function, quest.file):
             self.block(quest.body)
             if reward is not NOTHING:
                 self.emit('unreachable')  # the checker made sure of this
@@ -129,7 +134,8 @@ class CodeGenerator:
     def chest_maker(self, type):
         if type not in self.makers:
             function = self.makers[type] = Function(f'$chest_{type}', result='i32')
-            with self.building(function):
+            file = next(c.file for c in self.program.chests if c.name == type.name)
+            with self.building(function, file):
                 chest = self.local('chest', 'i32')
                 self.emit('i32.const', type.byte_size)
                 self.emit('call', '$new_block')
@@ -555,17 +561,49 @@ class CodeGenerator:
     def expr_Call(self, node):
         for arg in node.args:
             self.expr(arg)
-        if isinstance(node.target, str):
-            found = node.args[0].type
-            if node.target != 'length':
-                self.convert(node, found, node.type)
-            elif found is SONG:
-                self.emit('call', '$song_length')
-            else:
-                self.emit('i32.load')
-                self.emit('i64.extend_i32_u')
-        else:
+        if node.target:
             self.emit('call', f'$quest_{node.name}')
+        elif node.name in PRIMITIVES:
+            self.convert(node, node.args[0].type, node.type)
+        else:
+            getattr(self, 'native_' + node.name)(node, node.args[0].type)
+
+    def native_MEASURE(self, node, type):
+        if type is SONG:
+            self.emit('call', '$song_length')
+        else:
+            self.emit('i32.load')
+            self.emit('i64.extend_i32_u')
+
+    def native_LEAST(self, node, type):
+        if type is SILVER:
+            self.emit('f64.min' if node.name == 'LEAST' else 'f64.max')
+            return
+        with self.temporary('i64') as a, self.temporary('i64') as b:
+            self.emit('local.set', b)
+            self.emit('local.tee', a)
+            for operand in (b, a, b):
+                self.emit('local.get', operand)
+            self.emit('i64.lt_s' if node.name == 'LEAST' else 'i64.gt_s')
+            self.emit('select')
+
+    native_GREATEST = native_LEAST
+
+    def native_ABSOLUTE(self, node, type):
+        if type is SILVER:
+            self.emit('f64.abs')
+            return
+        with self.temporary('i64') as number:
+            self.emit('local.tee', number)
+            self.emit('i64.const', 0)
+            self.emit('i64.lt_s')
+            self.emit('if', self.label('negative'), 'i64')
+            self.emit('i64.const', 0)
+            self.emit('local.get', number)
+            self.operate(node, '-', GOLD)
+            self.emit('else')
+            self.emit('local.get', number)
+            self.emit('end')
 
     def expr_Convert(self, node):
         self.expr(node.value)
@@ -660,7 +698,7 @@ class CodeGenerator:
 
 def calls_quest(node):
     """True when an expression runs a QUEST from the program itself."""
-    if isinstance(node, n.Call) and not isinstance(node.target, str):
+    if isinstance(node, n.Call) and node.target:
         return True
     parts = [getattr(node, name, None) for name in
         ('left', 'right', 'operand', 'value', 'base', 'index')]

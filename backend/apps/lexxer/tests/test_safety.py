@@ -52,7 +52,7 @@ class NumberTests(RunTestCase):
             ('10.0 ^ 300 * 10.0 ^ 300', 'too big for SILVER'),
             ('10.0 ^ 300 / 10.0 ^ -300', 'too big for SILVER'),
             ('(-1.0) ^ 0.5', 'has no answer'), ('0.0 / 0', "Can't divide by zero"),
-            ('toSilver("' + '9' * 400 + '")', 'too big for SILVER'),
+            ('SILVER("' + '9' * 400 + '")', 'too big for SILVER'),
         ]:
             with self.subTest(sum):
                 self.assertFails(olympus(f'ECHO({sum});'), message, 2)

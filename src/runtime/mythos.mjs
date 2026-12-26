@@ -18,12 +18,16 @@ const FAILURES = {
   14: () => "This has no answer, like a root of a number below zero"
 };
 
-/** Something the program did wrong while running. Line 0 means unknown. */
+/**
+ * Something the program did wrong while running. Line 0 means unknown. File 0
+ * is the main one, the others are in the order that the compiler gives them.
+ */
 export class MythosError extends Error {
-  constructor(message, line = 0, charLine = 0) {
+  constructor(message, line = 0, charLine = 0, file = 0) {
     super(message);
     this.line = line;
     this.char_line = charLine;
+    this.file = file;
   }
 }
 
@@ -64,7 +68,13 @@ export async function runMythos(wasm, { echo, offer }) {
     },
     pow: Math.pow,
     fail: (code, line, col, song) => {
-      throw new MythosError(FAILURES[code](read(song)), line, col);
+      // The number of the file is in the bits above the line, see codegen.py
+      throw new MythosError(
+        FAILURES[code](read(song)),
+        line & 0xfffff,
+        col,
+        line >>> 20
+      );
     }
   };
 

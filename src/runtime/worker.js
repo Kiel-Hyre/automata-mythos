@@ -45,6 +45,7 @@ self.onmessage = async ({ data: { wasm, inputs } }) => {
         : {
             type: "failed",
             message: error.message,
+            file: error.file || 0,
             line: error.line || 0,
             char_line: error.char_line || 0
           };

@@ -10,6 +10,7 @@ from typing import Any, List, Optional
 class Node:
     line: int
     char_line: int
+    file = None  # name of the file, only on what stands outside other blocks
 
     def blocks(self):
         """The lists of statements directly inside this node."""
@@ -216,11 +217,24 @@ class Bestow(Node):
 
 
 @dataclass(eq=False)
+class Olympus(Node):
+    """Only made by the linter, to look at the main block like any other."""
+    body: List[Node]
+
+
+@dataclass(eq=False)
+class Summon(Node):
+    name: str  # of a file, without .myth
+
+
+@dataclass(eq=False)
 class Program(Node):
+    """One file. The files it needs are added to it before it is checked."""
+    summons: List[Summon]
     chests: List[Chest]
     quests: List[Quest]
     globals: List[Var]
-    body: List[Node]
+    body: Optional[List[Node]]  # None in a file without OLYMPUS
 
 
 def walk(node):

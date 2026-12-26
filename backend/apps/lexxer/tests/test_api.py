@@ -11,8 +11,8 @@ from .runner import olympus
 
 class ApiTests(SimpleTestCase):
 
-    def execute(self, source, status=200, action='execute'):
-        response = self.client.post(f'/api/lexxer/{action}/', {'raw_data': source},
+    def execute(self, source, status=200, action='execute', **more):
+        response = self.client.post(f'/api/lexxer/{action}/', {'raw_data': source, **more},
             content_type='application/json')
         self.assertEqual(response.status_code, status)
         return response.json()
@@ -46,8 +46,26 @@ class ApiTests(SimpleTestCase):
         answer = self.execute(olympus('GOLD x;'), action='check')
         self.assertEqual((answer['success'], answer['errors'], answer['data']), (True, [], None))
         self.assertEqual(answer['warnings'], [{
-            'code': 'warning', 'line': 2, 'char_line': 6, 'message': "'x' is never used"}])
-        self.assertFalse(self.execute('', action='check')['success'])
+            'code': 'warning', 'file': 'main', 'line': 2, 'char_line': 6, 'message': "'x' is never used"}])
+        self.assertTrue(self.execute('', action='check')['success'])
+        self.assertFalse(self.execute('GOLD', action='check')['success'])
+
+    def test_several_files(self):
+        files = {'gods': 'PANDORA SONG KING = "Zeus";', 'other': '@'}
+        answer = self.execute(olympus('ECHO(KING);', 'gods'), name='play', files=files)
+        self.assertEqual(answer['errors'], [])
+        self.assertEqual(answer['data']['files'], ['play', 'gods'])
+        for action in ('execute', 'check'):
+            answer = self.execute(olympus('ECHO(KIN);', 'gods'), name='play', files=files, action=action)
+            self.assertEqual(answer['errors'][0]['file'], 'play')
+            answer = self.execute(olympus('', 'other'), name='play', files=files, action=action)
+            self.assertEqual(answer['errors'][0]['file'], 'other')
+
+    def test_files_that_are_not_accepted(self):
+        for files in ('text', {'a': 1.5, 'b': {}}, {'a': '?' * 100_001},
+                {str(i): '?' * 90_000 for i in range(4)}, {str(i): '' for i in range(51)}):
+            answer = self.execute(olympus(''), status=400, files=files)
+            self.assertEqual({type(error['message']) for error in answer['errors']}, {str})
 
     def test_format(self):
         answer = self.execute('OLYMPUS|<|ECHO( 1 );|>|', action='format')
@@ -59,7 +77,7 @@ class ApiTests(SimpleTestCase):
         answer = self.execute('\n\n  ' + olympus('ECHO(x);'))
         self.assertFalse(answer['success'])
         self.assertEqual(answer['errors'], [{
-            'code': 'semantic', 'line': 4, 'char_line': 6, 'message': "'x' is not declared"}])
+            'code': 'semantic', 'file': 'main', 'line': 4, 'char_line': 6, 'message': "'x' is not declared"}])
         self.assertTrue(answer['data']['syntax'])
         self.assertIsNone(answer['data']['wasm'])
         self.assertEqual(answer['data']['lexical'][0]['char_line'], 3)

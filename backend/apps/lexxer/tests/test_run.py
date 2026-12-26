@@ -69,8 +69,8 @@ class ExpressionTests(RunTestCase):
             ('""', ''),
             (r'"tab\tquote\"slash\\"', 'tab\tquote"slash\\'),
             ('"héllo ñ 🔥"', 'héllo ñ 🔥'),
-            ('length("héllo ñ 🔥")', '9'),
-            ('length("")', '0'))
+            ('SONG(FATE("BLESSED") AND BLESSED)', 'BLESSED'),
+            ('FATE(CURSED)', 'CURSED'))
         self.assertPrints(olympus('SONG s = "héllo ñ 🔥"; ECHO(s[8] + s[1] + s[0]);'), '🔥éh')
 
     def test_comparing(self):
@@ -89,17 +89,17 @@ class ExpressionTests(RunTestCase):
 
     def test_converting(self):
         self.check(
-            ('toGold("42") + 1', '43'),
-            ('toGold("  -42 ")', '-42'),
-            ('toGold("9223372036854775807")', '9223372036854775807'),
-            ('toGold(3.99)', '3'),
-            ('toGold(-3.99)', '-3'),
-            ('toSilver("2.50") * 2', '5.0'),
-            ('toSilver("-0.125")', '-0.125'),
-            ('toSilver("7")', '7.0'),
-            ('toSilver(7)', '7.0'),
-            ('toSong(12) + 3', '123'),
-            ('toSong(BLESSED)', 'BLESSED'))
+            ('GOLD("42") + 1', '43'),
+            ('GOLD("  -42 ")', '-42'),
+            ('GOLD("9223372036854775807")', '9223372036854775807'),
+            ('GOLD(3.99)', '3'),
+            ('GOLD(-3.99)', '-3'),
+            ('SILVER("2.50") * 2', '5.0'),
+            ('SILVER("-0.125")', '-0.125'),
+            ('SILVER("7")', '7.0'),
+            ('SILVER(7)', '7.0'),
+            ('SONG(12) + 3', '123'),
+            ('SONG(BLESSED)', 'BLESSED'))
 
     def test_and_or_stop_early(self):
         self.assertPrints('''
@@ -311,8 +311,8 @@ class QuestTests(RunTestCase):
             + olympus('ECHO(half(5)); ECHO(half(0));'), '2.5', '0.0')
 
     def test_a_quest_can_replace_a_built_in_one(self):
-        self.assertPrints('QUEST length(GOLD n) REWARD GOLD |<| BESTOW n * 2; |>|\n'
-            + olympus('ECHO(length(4));'), '8')
+        self.assertPrints('QUEST MEASURE(GOLD n) REWARD GOLD |<| BESTOW n * 2; |>|\n'
+            + olympus('ECHO(MEASURE(4));'), '8')
 
 
 class ArrayAndChestTests(RunTestCase):
@@ -322,15 +322,15 @@ class ArrayAndChestTests(RunTestCase):
             GOLD m[2][3] = {{1, 2, 3}, {4}};
             m[1][2] = 9;
             ECHO(m[0][2] + m[1][0] + m[1][1] + m[1][2]);
-            ECHO(length(m) + length(m[0]));
+            ECHO(MEASURE(m) + MEASURE(m[0]));
             GOLD deep[2][2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
             ECHO(deep[1][0][1]);
             GOLD size = 2;
             SONG names[size + 1];
             names[2] = "z"; ECHO(names[0] + names[2]);
             GOLD open[][2] = {{1, 2}, {3, 4}, {5, 6}};
-            ECHO(length(open) + open[2][1]);
-            '''), '16', '5', '6', 'z', '9')
+            ECHO(MEASURE(open) + open[2][1]);
+            ''', 'basics'), '16', '5', '6', 'z', '9')
 
     def test_an_address_is_worked_out_once(self):
         self.assertPrints('''
@@ -420,8 +420,8 @@ class FailureTests(RunTestCase):
                 ('SONG s = "abc";\nECHO(s[3]);', 'There is no item 3', 3),
                 ('GOLD n = -2;\nGOLD a[n];', 'size of -2', 3),
                 ('GOLD n = -2;\nECHO(2 ^ n);', 'negative power', 3),
-                ('ECHO(toGold("4x"));', 'Expected a GOLD number but got "4x"', 2),
-                ('ECHO(toGold(10.0 ^ 30));', '1.0e+30 is too big for GOLD', 2),
+                ('ECHO(GOLD("4x"));', 'Expected a GOLD number but got "4x"', 2),
+                ('ECHO(GOLD(10.0 ^ 30));', '1.0e+30 is too big for GOLD', 2),
                 ('GOLD d;\nCHRONO (GOLD i PAST 1 FUTURE 2 DAY d) |<| |>|', 'DAY is too small', 3)):
             with self.subTest(body):
                 self.assertFails(olympus(body), message, line)
@@ -451,7 +451,7 @@ class MemoryTests(RunTestCase):
         text = 'x' * 20000
         answer = self.run_program(olympus(f'''
             SONG s = "{text}";
-            CHRONO (GOLD i PAST 1 FUTURE 20000) |<| ECHO(length(s + i) > 0); |>|
-            '''))
+            CHRONO (GOLD i PAST 1 FUTURE 20000) |<| ECHO(MEASURE(s + i) > 0); |>|
+            ''', 'basics'))
         self.assertIsNone(answer['error'])
         self.assertEqual(len(answer['output']), 20000)

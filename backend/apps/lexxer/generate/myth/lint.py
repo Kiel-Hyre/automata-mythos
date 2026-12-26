@@ -20,8 +20,12 @@ class Linter:
 
     def lint(self):
         """Return the warnings for a program that the checker found no errors in."""
+        name, program = self.checker.name, self.checker.program
         self.lint_names()
-        for node in n.walk(self.checker.program):
+        self.lint_summons()
+        parts = [part for part in program.chests + program.quests + program.globals
+            if part.file == name]
+        for node in n.walk(parts + [n.Olympus(0, 0, program.body or [])]):
             for block in node.blocks():
                 self.lint_block(block)
             rule = getattr(self, 'lint_' + type(node).__name__, None)
@@ -32,10 +36,16 @@ class Linter:
 
     def lint_names(self):
         checker = self.checker
+        # In a file without OLYMPUS, the outside parts are for other files
+        shared = checker.program.body is None
         for symbol in checker.symbols:
+            if symbol.file != checker.name or (shared and symbol.is_global):
+                continue
             if symbol.hides:
-                self.warn(symbol.node, f'{symbol.name!r} hides the one from line '
-                    f'{symbol.hides.node.line}. Give one of them another name')
+                where = f'from line {symbol.hides.node.line}' if symbol.hides.file == symbol.file \
+                    else f'in {symbol.hides.file}.myth'
+                self.warn(symbol.node, f'{symbol.name!r} hides the one {where}. '
+                    'Give one of them another name')
             # A loop that only repeats something doesn't need its name
             if symbol.reads or symbol.is_loop or symbol.name.startswith('_'):
                 continue
@@ -44,11 +54,20 @@ class Linter:
             else:
                 self.warn(symbol.node, f'{symbol.name!r} is never used')
         for quest in checker.program.quests:
-            if not quest.info.is_called:
+            if quest.file == checker.name and not shared and not quest.info.is_called:
                 self.warn(quest, f'{quest.name!r} is never called')
         for chest in checker.program.chests:
-            if chest.name not in checker.used_chests:
+            if chest.file == checker.name and not shared and chest.name not in checker.used_chests:
                 self.warn(chest, f'{chest.name!r} is never used')
+
+    def lint_summons(self):
+        seen = set()
+        for summon in self.checker.program.summons:
+            if summon.name in seen:
+                self.warn(summon, f'{summon.name}.myth is already summoned')
+            elif (self.checker.name, summon.name) not in self.checker.used_files:
+                self.warn(summon, f'Nothing from {summon.name}.myth is used')
+            seen.add(summon.name)
 
     def lint_block(self, block):
         for statement, after in zip(block, block[1:]):

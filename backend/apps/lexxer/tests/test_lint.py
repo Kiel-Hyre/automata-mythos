@@ -9,7 +9,7 @@ class LintTests(unittest.TestCase):
 
     def assertWarnings(self, source, *expected):
         """Each expected warning is (line, column, part of the message)."""
-        _, result = check_source(source)
+        result = check_source(source)
         self.assertEqual(result.errors, [])
         self.assertEqual(
             [(w.line, w.char_line) for w in result.warnings], [w[:2] for w in expected], result.warnings)

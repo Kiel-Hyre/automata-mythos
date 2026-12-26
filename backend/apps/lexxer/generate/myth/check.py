@@ -6,6 +6,7 @@ from difflib import get_close_matches
 
 from . import nodes as n
 from .errors import SEMANTIC, MythError
+from .library import BASICS, NATIVE, QUESTS
 from .datatypes import (
     FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, UNKNOWN,
     ArrayType, ChestType, FieldInfo, array_of
@@ -14,24 +15,25 @@ from .datatypes import (
 MAX_GOLD = 2 ** 63 - 1
 NUMBERS = (GOLD, SILVER)
 
-# Quests every program can call. A QUEST with the same name replaces it.
-BUILTINS = {
-    'length': (GOLD, 'a SONG or an array'),
-    'toGold': (GOLD, 'a SONG, GOLD or SILVER'),
-    'toSilver': (SILVER, 'a SONG, GOLD or SILVER'),
-    'toSong': (SONG, 'a SONG, GOLD, SILVER or FATE'),
+# GOLD(x) and the others, with what they can convert
+CONVERSIONS = {
+    GOLD: (SONG, GOLD, SILVER),
+    SILVER: (SONG, GOLD, SILVER),
+    SONG: (SONG, GOLD, SILVER, FATE),
+    FATE: (SONG, FATE),
 }
 
 
 class Symbol:
     """A variable, parameter or constant."""
 
-    def __init__(self, node, type, constant=False, is_global=False, hides=None):
+    def __init__(self, node, type, file, constant=False, is_global=False, hides=None):
         self.name = node.name
         self.node = node
         self.type = type
         self.constant = constant
         self.is_global = is_global
+        self.file = file
         self.is_counted = False  # by the CHRONO that declares it
         # For the linter
         self.hides = hides  # the Symbol of an outer block with this name
@@ -51,8 +53,16 @@ class QuestInfo:
 
 class Checker:
 
-    def __init__(self, program):
+    """
+    Checks a program with everything it SUMMONs. ``program`` has the parts of
+    every file, and ``summons`` says which files each file asked for.
+    """
+
+    def __init__(self, program, name='main', summons=None):
         self.program = program
+        self.name = name
+        self.summons = summons or {name: set()}
+        self.file = name  # the one being checked
         self.ERROR_LIST = []
         self.chests = {}
         self.quests = {}
@@ -65,49 +75,62 @@ class Checker:
         # For the linter
         self.symbols = []
         self.used_chests = set()
+        self.used_files = set()  # (file, a file it needed something from)
 
     def error(self, node, message):
-        self.ERROR_LIST.append(MythError(message, SEMANTIC, node.line, node.char_line))
+        self.ERROR_LIST.append(
+            MythError(message, SEMANTIC, node.line, node.char_line, self.file))
         return UNKNOWN
 
     # Program
 
     def check(self):
         program = self.program
-        taken = {}
+        files = list(self.summons)
         everything = program.chests + program.quests + program.globals
-        for node in sorted(everything, key=lambda node: (node.line, node.char_line)):
-            if node.name in taken:
-                self.error(node, f"{node.name!r} is already declared on line {taken[node.name]}")
-            taken.setdefault(node.name, node.line)
+        taken = {}
+        for node in sorted(everything, key=lambda node: (
+                files.index(node.file), node.line, node.char_line)):
+            self.file = node.file
+            other = taken.setdefault(node.name, node)
+            if other is not node:
+                self.error(node, f"{node.name!r} is already declared "
+                    + (f'on line {other.line}' if other.file == node.file else f'in {other.file}.myth'))
+            elif node.name in NATIVE and BASICS in files:
+                self.error(node, f"{node.name!r} is already declared in {BASICS}.myth")
 
         for chest in program.chests:
             self.chests.setdefault(chest.name, ChestType(chest.name))
         for chest in program.chests:
+            self.file = chest.file
             self.declare_fields(chest)
         self.used_chests = {
             var.type_name.name for chest in program.chests for var in chest.fields
             if var.type_name.name != chest.name}
         self.check_endless_chests()
         for quest in program.quests:
+            self.file = quest.file
             quest.info = QuestInfo(quest, [self.param_type(p) for p in quest.params],
                 self.type_from(quest.reward) if quest.reward else NOTHING)
             self.quests.setdefault(quest.name, quest.info)
 
         # In order, so a global can only use the ones written above it.
         for var in program.globals:
+            self.file = var.file
             self.declare(var)
         for chest in program.chests:
+            self.file = chest.file
             for var in chest.fields:
                 self.check_init(var, self.var_type(var, report=False))
                 self.hand_over(var.init, var)
         for quest in program.quests:
+            self.file = quest.file
             self.check_quest(quest)
-        self.quest = None
-        self.check_block(program.body)
+        self.file, self.quest = self.name, None
+        self.check_block(program.body or [])
         self.check_pandoras()
 
-        self.ERROR_LIST.sort(key=lambda e: (e.line, e.char_line))
+        self.ERROR_LIST.sort(key=lambda e: (files.index(e.file), e.line, e.char_line))
         return self.ERROR_LIST
 
     def declare_fields(self, chest):
@@ -137,7 +160,8 @@ class Checker:
                 reaches(inner, goal, seen | {start})
                 for _, inner in needs(start) if start not in seen)
 
-        for type in self.chests.values():
+        for chest in self.program.chests:
+            self.file, type = chest.file, self.chests[chest.name]
             for var, inner in needs(type):
                 if reaches(inner, type, frozenset()):
                     self.error(var, f'{type.name} would contain itself forever. Start it '
@@ -167,18 +191,18 @@ class Checker:
                 target = None  # out of sight from here on
             owner = self.owner(value)
             if owner:
-                self.handed.append((owner, target, value))
+                self.handed.append((owner, target, value, self.file))
 
     def check_pandoras(self):
         # A change through one name is a change for every name it came from.
         found = True
         while found:
             found = False
-            for owner, target, value in self.handed:
+            for owner, target, value, _ in self.handed:
                 if owner not in self.changed and (target is None or target in self.changed):
                     self.changed[owner] = value
                     found = True
-        for owner, target, value in self.handed:
+        for owner, target, value, self.file in self.handed:
             if not getattr(owner, 'constant', False) or getattr(target, 'constant', False):
                 continue
             if target is None:
@@ -187,6 +211,7 @@ class Checker:
             elif target in self.changed:
                 self.error(value, f"{owner.name!r} is a PANDORA and can't be changed, but "
                     f'{target.name!r} is changed on line {self.changed[target].line}')
+        self.file = self.name
 
     def param_type(self, param):
         return array_of(self.type_from(param.type_name), param.dims)
@@ -207,9 +232,11 @@ class Checker:
     def type_from(self, type_name, report=True):
         name = type_name.name
         found = PRIMITIVES.get(name) or self.chests.get(name)
-        if not found and report:
+        if report and not found:
             self.error(type_name, f'There is no CHEST named {name!r}'
                 + self.suggest(name, self.chests))
+        elif report and name in self.chests:
+            self.reach(type_name, next(c.file for c in self.program.chests if c.name == name))
         if report:  # otherwise it is a second look at the same words
             self.used_chests.add(name)
         return found or UNKNOWN
@@ -217,24 +244,43 @@ class Checker:
     def var_type(self, var, report=True):
         return array_of(self.type_from(var.type_name, report), len(var.dims))
 
+    def reach(self, node, file):
+        """Only what a file SUMMONs itself can be used in it."""
+        if file != self.file:
+            self.used_files.add((self.file, file))
+            if self.needs(file, self.file):
+                self.error(node, f'{node.name!r} is in {file}.myth, which needs this file '
+                    'itself. Move it here, or to a third file')
+            elif file not in self.summons[self.file]:
+                self.error(node, f'{node.name!r} is in {file}.myth. Write SUMMON "{file}"; '
+                    'at the top to use it')
+
+    def needs(self, file, other):
+        return any(name == other or self.needs(name, other) for name in self.summons[file])
+
     def suggest(self, name, options):
-        close = get_close_matches(name, options, 1)
-        return f'. Did you mean {close[0]!r}?' if close else ''
+        # Capitals matter in a name, but are easy to get wrong
+        options = {option.lower(): option for option in options}
+        close = get_close_matches(name.lower(), options, 1)
+        return f'. Did you mean {options[close[0]]!r}?' if close else ''
 
     def add_symbol(self, node, type, constant=False):
         scope = self.scopes[-1]
         if node.name in scope and len(self.scopes) > 1:
             self.error(node, f'{node.name!r} is already declared in this block')
         hides = next((s[node.name] for s in self.scopes[-2::-1] if node.name in s), None)
-        scope[node.name] = Symbol(node, type, constant, len(self.scopes) == 1, hides)
+        if hides and hides.file not in (self.file, *self.summons[self.file]):
+            hides = None
+        scope[node.name] = Symbol(node, type, self.file, constant, len(self.scopes) == 1, hides)
         self.symbols.append(scope[node.name])
         return scope[node.name]
 
     def find(self, node):
         for scope in reversed(self.scopes):
             if node.name in scope:
+                self.reach(node, scope[node.name].file)
                 return scope[node.name]
-        if node.name in self.quests or node.name in BUILTINS:
+        if node.name in self.quests or node.name in QUESTS:
             return self.error(node, f'{node.name!r} is a QUEST. Call it with {node.name}(...)')
         names = {name for scope in self.scopes for name in scope}
         return self.error(node, f'{node.name!r} is not declared' + self.suggest(node.name, names))
@@ -463,12 +509,12 @@ class Checker:
         elif found is NONE:
             self.error(node, f'Only a CHEST can be NONE, but {what} is {wanted}')
         else:
-            tip = {(SILVER, GOLD): '. Use toGold(...) to drop the decimals',
-                (SONG, GOLD): '. Use toGold(...) to convert it',
-                (SONG, SILVER): '. Use toSilver(...) to convert it',
-                (GOLD, SONG): '. Use toSong(...) to convert it',
-                (SILVER, SONG): '. Use toSong(...) to convert it',
-                (FATE, SONG): '. Use toSong(...) to convert it'}.get((found, wanted), '')
+            tip = {(SILVER, GOLD): '. Use GOLD(...) to drop the decimals',
+                (SONG, GOLD): '. Use GOLD(...) to convert it',
+                (SONG, SILVER): '. Use SILVER(...) to convert it',
+                (GOLD, SONG): '. Use SONG(...) to convert it',
+                (SILVER, SONG): '. Use SONG(...) to convert it',
+                (FATE, SONG): '. Use SONG(...) to convert it'}.get((found, wanted), '')
             self.error(node, f'{what} needs {wanted} but got {found}{tip}')
         return node
 
@@ -536,11 +582,14 @@ class Checker:
 
     def expr_Call(self, node):
         args = [self.expr(arg) for arg in node.args]
+        if node.name in PRIMITIVES:
+            return self.conversion(node, PRIMITIVES[node.name], *args)
         for scope in reversed(self.scopes):
-            if node.name in scope:
+            if node.name in scope and node.name not in self.quests:
                 return self.error(node, f'{node.name!r} is not a QUEST')
         if node.name in self.quests:
             quest = self.quests[node.name]
+            self.reach(node, quest.node.file)
             node.target = quest
             quest.is_called |= quest is not self.quest
             if len(args) != len(quest.params):
@@ -551,20 +600,40 @@ class Checker:
             for arg, param in zip(node.args, quest.node.params):
                 self.hand_over(arg, param)
             return quest.reward
-        if node.name not in BUILTINS:
-            return self.error(node, f'There is no QUEST named {node.name!r}'
-                + self.suggest(node.name, [*self.quests, *BUILTINS]))
+        if node.name in QUESTS and QUESTS[node.name] not in self.summons:
+            return self.error(node, f'{node.name} is in {QUESTS[node.name]}.myth. Write '
+                f'SUMMON "{QUESTS[node.name]}"; at the top to use it')
+        if node.name in NATIVE:
+            self.reach(node, BASICS)
+            return self.native(node, args)
+        return self.error(node, f'There is no QUEST named {node.name!r}'
+            + self.suggest(node.name, [*self.quests, *QUESTS]))
 
-        node.target = node.name
-        result, takes = BUILTINS[node.name]
-        if len(args) != 1:
-            return self.error(node, f'{node.name} takes 1 value but got {len(args)}')
-        if node.name == 'length':
-            fits = args[0] is SONG or isinstance(args[0], ArrayType)
-        else:
-            fits = args[0] in PRIMITIVES.values() and (args[0] is not FATE or result is SONG)
-        if not fits and args[0] is not UNKNOWN:
-            self.error(node.args[0], f'{node.name} takes {takes}, not {article(args[0])}')
+    def conversion(self, node, wanted, found):
+        if found is not UNKNOWN and found not in CONVERSIONS[wanted]:
+            names = [str(type) for type in CONVERSIONS[wanted]]
+            self.error(node.args[0], f"{wanted}(...) converts {', '.join(names[:-1])} or "
+                f'{names[-1]}, not {article(found)}')
+        return wanted
+
+    def native(self, node, args):
+        """A QUEST of basics.myth that is built into the compiler."""
+        size, takes = NATIVE[node.name]
+        measures = node.name == 'MEASURE'
+        if len(args) != size:
+            self.error(node, f'{node.name} takes {count(size)} but got {len(args)}')
+            return GOLD if measures else UNKNOWN
+        for arg, found in zip(node.args, args):
+            fits = found is SONG or isinstance(found, ArrayType) if measures else found in NUMBERS
+            if not fits and found is not UNKNOWN:
+                self.error(arg, f'{node.name} takes {takes}, not {article(found)}')
+                args = [UNKNOWN]
+        if measures:
+            return GOLD
+        if UNKNOWN in args:
+            return UNKNOWN
+        result = SILVER if SILVER in args else GOLD
+        node.args = [self.convert(arg, result, '', checked=True) for arg in node.args]
         return result
 
     def expr_Unary(self, node):

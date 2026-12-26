@@ -26,6 +26,8 @@ EXPECTED = {
         'Achilles hits Atalanta with a spear, 0 hp left',
         'Achilles wins!']),
     'sorting': ([], ['Before: 42 7 19 3 88 1 ', 'After:  1 3 7 19 42 88 ']),
+    'voyage': ([], ['Argo is 480 miles from home', 'Argo is 1680 miles from home',
+        'Argo is 1960 miles from home', 'The longest leg took 30 of 49 days']),
     'linked_list': ([], ['1. Troy', '2. Ogygia', '3. Ithaca']),
 }
 
@@ -33,9 +35,13 @@ EXPECTED = {
 class ExampleTests(RunTestCase):
 
     def test_every_example(self):
-        self.assertEqual({path.stem for path in EXAMPLES.glob('*.myth')}, set(EXPECTED))
+        files = {path.stem: path.read_text(encoding='utf-8') for path in EXAMPLES.glob('*.myth')}
+        for name, source in files.items():
+            with self.subTest(name):
+                result = check_source(source, name, files)
+                self.assertEqual((result.errors, result.warnings), ([], []))
+        self.assertEqual(
+            {name for name, source in files.items() if 'OLYMPUS |<|' in source}, set(EXPECTED))
         for name, (inputs, lines) in EXPECTED.items():
             with self.subTest(name):
-                source = (EXAMPLES / f'{name}.myth').read_text(encoding='utf-8')
-                self.assertPrints(source, *lines, inputs=inputs)
-                self.assertEqual(check_source(source)[1].warnings, [])
+                self.assertPrints(files[name], *lines, inputs=inputs, files=files)

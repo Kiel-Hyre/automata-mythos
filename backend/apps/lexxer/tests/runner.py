@@ -13,8 +13,9 @@ from backend.apps.lexxer.generate.myth.compiler import compile_source
 NODE = shutil.which('node')
 
 
-def olympus(body):
-    return 'OLYMPUS |<|\n' + body + '\n|>|\n'
+def olympus(body, summon=None):
+    first = f'SUMMON "{summon}"; ' if summon else ''
+    return first + 'OLYMPUS |<|\n' + body + '\n|>|\n'
 
 
 @unittest.skipUnless(NODE, 'Node.js is needed to run compiled programs')
@@ -34,20 +35,20 @@ class RunTestCase(unittest.TestCase):
         cls.node.wait(timeout=10)
         cls.node.stdout.close()
 
-    def run_program(self, source, *inputs):
-        result = compile_source(source)
+    def run_program(self, source, *inputs, files=None):
+        result = compile_source(source, files=files)
         self.assertEqual(result.errors, [])
         self.node.stdin.write(json.dumps({
             'wasm': base64.b64encode(result.wasm).decode(), 'inputs': inputs}) + '\n')
         self.node.stdin.flush()
         return json.loads(self.node.stdout.readline())
 
-    def assertPrints(self, source, *lines, inputs=()):
-        answer = self.run_program(source, *inputs)
+    def assertPrints(self, source, *lines, inputs=(), files=None):
+        answer = self.run_program(source, *inputs, files=files)
         self.assertIsNone(answer['error'], answer)
         self.assertEqual(answer['output'], list(lines))
 
-    def assertFails(self, source, message, line, inputs=()):
-        answer = self.run_program(source, *inputs)
+    def assertFails(self, source, message, line, inputs=(), files=None, file=0):
+        answer = self.run_program(source, *inputs, files=files)
         self.assertIn(message, answer['error'] or 'nothing went wrong')
-        self.assertEqual(answer['line'], line)
+        self.assertEqual((answer['file'], answer['line']), (file, line))

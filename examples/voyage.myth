@@ -1,0 +1,15 @@
+?? A program in two files. Look at ships.myth to see where Ship comes from.
+SUMMON "ships";
+SUMMON "basics";
+
+OLYMPUS |<|
+  Ship argo;
+  argo.name = "Argo";
+
+  GOLD legs[] = {12, 30, 7};
+  HERMES (GOLD days IN legs) |<|
+    sail(argo, days);
+  |>|
+  ECHO("The longest leg took " + GREATEST(GREATEST(legs[0], legs[1]), legs[2])
+    + " of " + TOTAL(legs) + " days");
+|>|

@@ -1,13 +1,13 @@
-// Answers one question per line: [program before the cursor, program after it]
+// Answers one question per line, in JSON: [function, before, after, files]
 import readline from "node:readline";
-import {
-  BUILTINS,
-  WORDS,
-  suggest
-} from "../../../../src/editor/words.mjs";
+import * as words from "../../../../src/editor/words.mjs";
 
-console.log(JSON.stringify([Object.keys(WORDS), Object.keys(BUILTINS)]));
 for await (const line of readline.createInterface({ input: process.stdin })) {
-  const { options } = suggest(...JSON.parse(line));
-  console.log(JSON.stringify(options.map(({ text }) => text)));
+  const [name, ...values] = JSON.parse(line);
+  const found = words[name];
+  console.log(
+    JSON.stringify(
+      typeof found === "function" ? found(...values) : Object.keys(found)
+    )
+  );
 }

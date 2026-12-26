@@ -1,0 +1,13 @@
+?? A file without OLYMPUS can't run by itself. Others bring it in with SUMMON.
+PANDORA GOLD MILES_A_DAY = 40;
+
+CHEST Ship |<|
+  SONG name;
+  GOLD miles;
+|>|
+
+?? Moves a ship for a number of days.
+QUEST sail(Ship ship, GOLD days) |<|
+  ship.miles += days * MILES_A_DAY;
+  ECHO(ship.name + " is " + ship.miles + " miles from home");
+|>|

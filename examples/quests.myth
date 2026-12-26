@@ -1,4 +1,6 @@
 ?? A QUEST is a function. REWARD is the type it gives back with BESTOW.
+SUMMON "basics";
+
 QUEST factorial(GOLD n) REWARD GOLD |<|
   TRIAL (n <= 1) |<|
     BESTOW 1;
@@ -11,7 +13,7 @@ QUEST average(GOLD numbers[]) REWARD SILVER |<|
   HERMES (GOLD n IN numbers) |<|
     total += n;
   |>|
-  BESTOW total / length(numbers);
+  BESTOW total / MEASURE(numbers);
 |>|
 
 QUEST triangle(GOLD height) |<|

@@ -1,0 +1,159 @@
+from backend.apps.lexxer.generate.myth.compiler import check_source, compile_source
+from backend.apps.lexxer.generate.myth.library import LIBRARY, NATIVE
+
+from .runner import RunTestCase, olympus
+
+HEROES = '''\
+SUMMON "weapons";
+PANDORA GOLD START = MIGHT * 10;
+CHEST Hero |<|
+  GOLD hp = START;
+  Weapon weapon;
+|>|
+QUEST hurt(Hero hero, GOLD times) |<|
+  hero.hp = hero.hp / times;
+|>|
+'''
+WEAPONS = '''\
+PANDORA GOLD MIGHT = 5;
+CHEST Weapon |<| SONG name = "bow" + 1 / (MIGHT - 5 + zero()); |>|
+QUEST zero() REWARD GOLD |<| BESTOW 1; |>|
+OLYMPUS |<| ECHO("only when this is the main file"); |>|
+'''
+FILES = {'heroes': HEROES, 'weapons': WEAPONS, 'other': 'GOLD unrelated = 1 / 0;'}
+
+
+class SummonTests(RunTestCase):
+
+    def assertErrors(self, source, *expected, files=FILES):
+        """Each error is (file, line, part of the message)."""
+        errors = compile_source(source, 'main', files).errors
+        self.assertEqual([(e.file, e.line) for e in errors], [e[:2] for e in expected], errors)
+        for error, (_, _, message) in zip(errors, expected):
+            self.assertIn(message, error.message)
+
+    def test_everything_from_another_file(self):
+        self.assertPrints(olympus('''
+            Hero hero;
+            hurt(hero, 2);
+            ECHO(hero.hp + " " + hero.weapon.name + " " + START);
+            ''', 'heroes'), '25 bow1 50', files=FILES)
+        self.assertPrints(olympus('ECHO(MIGHT);', 'weapons.myth'), '5', files=FILES)
+
+    def test_steps(self):
+        result = compile_source(olympus('ECHO(START);', 'heroes'), 'quest', FILES)
+        self.assertEqual([(step.name, step.success) for step in result.steps], [
+            ('Lexer', True), ('Summoner', True), ('Parser', True), ('Checker', True),
+            ('Code generator', True)])
+        self.assertEqual(result.steps[1].detail, 'brought in weapons.myth, heroes.myth')
+        self.assertEqual(result.files, ['quest', 'weapons', 'heroes'])
+
+    def test_errors_while_running_name_the_file(self):
+        self.assertFails(olympus('Hero hero;\nhurt(hero, 0);', 'heroes'),
+            "Can't divide by zero", 8, files=FILES, file=2)
+        self.assertFails(olympus('Hero hero;\nhurt(NONE, 1);', 'heroes'),
+            'This CHEST is NONE', 8, files=FILES, file=2)
+        self.assertFails(olympus('Hero hero;\nECHO(1 / hero.hp / 0);', 'heroes'),
+            "Can't divide by zero", 3, files=FILES)
+        broken = {**FILES, 'weapons': WEAPONS.replace('BESTOW 1', 'BESTOW 0')}
+        self.assertFails(olympus('Hero hero;', 'heroes'),
+            "Can't divide by zero", 2, files=broken, file=1)
+
+    def test_files_that_cannot_be_used(self):
+        self.assertErrors(olympus('', 'heros'),
+            ('main', 1, "no file named 'heros.myth'. Did you mean 'heroes'?"))
+        self.assertErrors(olympus('', 'main'), ('main', 1, "can't SUMMON itself"))
+        self.assertErrors(olympus('', 'a'), ('b', 2, 'a.myth and b.myth need each other'),
+            files={'a': 'SUMMON "b";', 'b': '\nSUMMON "a";'})
+        self.assertErrors(olympus('', 'a'), ('a', 2, 'Character not found'), ('b', 1, 'quotation'),
+            files={'a': 'SUMMON "b";\n@', 'b': 'SONG s = "'})
+        self.assertErrors(olympus('GOLD x', 'a'), ('a', 1, "Missing ';'"), ('main', 2, "Missing ';'"),
+            files={'a': 'GOLD b'})
+        self.assertErrors(olympus('x = 1;', 'a'), ('a', 1, 'needs GOLD but got SONG'),
+            ('main', 2, "'x' is not declared"), files={'a': 'GOLD b = "";'})
+        self.assertErrors('OLYMPUS |<| SUMMON "a"; |>|', ('main', 1, 'must be written before OLYMPUS'))
+        self.assertErrors('SUMMON heroes;' + olympus(''), ('main', 1, 'like SUMMON "basics";'))
+        self.assertErrors('SUMMON "heroes";', ('main', 1, 'needs an OLYMPUS'))
+
+    def test_only_what_a_file_summons_itself(self):
+        self.assertErrors(olympus('ECHO(MIGHT);\nWeapon w;\nECHO(zero());', 'heroes'),
+            ('main', 2, 'MIGHT\' is in weapons.myth. Write SUMMON "weapons"; at the top'),
+            ('main', 3, "'Weapon' is in weapons.myth"), ('main', 4, "'zero' is in weapons.myth"))
+        self.assertErrors('SUMMON "a"; GOLD secret;\n' + olympus('ECHO(peek());'),
+            ('a', 1, "'secret' is in main.myth, which needs this file itself"),
+            files={'a': 'QUEST peek() REWARD GOLD |<| BESTOW secret; |>|'})
+
+    def test_names_that_are_taken(self):
+        self.assertErrors('SUMMON "heroes"; GOLD Hero;\nGOLD zero;' + olympus(''),
+            ('main', 1, "'Hero' is already declared in heroes.myth"),
+            ('main', 2, "'zero' is already declared in weapons.myth"))
+        self.assertErrors('SUMMON "basics"; GOLD LEAST; GOLD SORT;' + olympus(''),
+            *[('main', 1, 'already declared in basics.myth')] * 2)
+
+    def test_warnings(self):
+        def warnings(source, name='main'):
+            return [(w.file, w.line, w.message) for w in check_source(source, name, FILES).warnings]
+
+        self.assertEqual(warnings(HEROES, 'heroes'), [])
+        self.assertEqual(warnings('QUEST f(GOLD a) |<| |>|'), [('main', 1, "'a' is never used")])
+        self.assertEqual(warnings(olympus('GOLD START = 1; ECHO(START);', 'heroes')), [
+            ('main', 1, 'Nothing from heroes.myth is used'),
+            ('main', 2, "'START' hides the one in heroes.myth. Give one of them another name")])
+        self.assertEqual(warnings(olympus('GOLD MIGHT = START; ECHO(MIGHT);', 'heroes')), [])
+        self.assertEqual(warnings('SUMMON "heroes"; SUMMON "heroes";' + olympus('ECHO(START);')),
+            [('main', 1, 'heroes.myth is already summoned')])
+
+
+class BasicsTests(RunTestCase):
+
+    def check(self, *pairs, before=''):
+        self.assertPrints(
+            olympus(before + ''.join(f'ECHO({value});\n' for value, _ in pairs), 'basics'),
+            *(shown for _, shown in pairs))
+
+    def test_the_library_is_tidy(self):
+        from backend.apps.lexxer.generate.myth.compiler import format_source
+        for name, source in LIBRARY.items():
+            self.assertEqual(format_source(source), (source, []))
+            result = check_source(source, name)
+            self.assertEqual((result.errors, result.warnings), ([], []))
+
+    def test_numbers(self):
+        self.check(
+            ('LEAST(2, 1)', '1'), ('LEAST(1, 2)', '1'), ('LEAST(-1, 0.5)', '-1.0'),
+            ('GREATEST(2, 1)', '2'), ('GREATEST(LEAST(5, 9), LEAST(7, 6))', '6'),
+            ('GREATEST(1.5, 2)', '2.0'), ('ABSOLUTE(-5)', '5'), ('ABSOLUTE(5)', '5'),
+            ('ABSOLUTE(-0.5)', '0.5'), ('ROUND(2.5)', '3'), ('ROUND(-2.5)', '-3'),
+            ('ROUND(2.4)', '2'), ('ROUND(7)', '7'), ('ROOT(2)', '1.41421'))
+        self.assertFails(olympus('ECHO(ABSOLUTE(-9223372036854775807 - 1));', 'basics'),
+            'too big for GOLD', 2)
+        self.assertFails(olympus('ECHO(ROOT(-1));', 'basics'), 'has no answer', 20, file=1)
+
+    def test_songs_and_arrays(self):
+        self.check(
+            ('MEASURE("héllo ñ 🔥")', '9'), ('MEASURE("")', '0'), ('MEASURE(numbers)', '5'),
+            ('TOTAL(numbers)', '13'), ('FIND(numbers, 3)', '0'), ('FIND(numbers, 4)', '-1'),
+            ('REPEAT("ab", 3) + REPEAT("x", 0)', 'ababab'),
+            before='GOLD numbers[] = {3, -1, 9, 0, 2}; GOLD none[0]; SORT(none);\n')
+        self.assertPrints(olympus('''
+            GOLD numbers[] = {3, -1, 9, 0, 2, 9}; SONG line;
+            SORT(numbers);
+            HERMES (GOLD n IN numbers) |<| line += n + " "; |>|
+            ECHO(line);
+            ''', 'basics'), '-1 0 2 3 9 9 ')
+
+    def test_wrong_values(self):
+        for call, message in [
+            ('MEASURE(5)', 'MEASURE takes a SONG or an array, not GOLD'),
+            ('MEASURE()', 'MEASURE takes 1 value but got 0'),
+            ('LEAST(1, "a")', 'LEAST takes GOLD or SILVER, not SONG'),
+            ('LEAST(1)', 'LEAST takes 2 values but got 1'),
+            ('measure("a")', "no QUEST named 'measure'. Did you mean 'MEASURE'?"),
+        ]:
+            with self.subTest(call):
+                [error] = compile_source(olympus(f'ECHO({call});', 'basics')).errors
+                self.assertIn(message, error.message)
+        for name in [*NATIVE, 'SORT']:
+            [error] = compile_source(olympus(f'{name}(1);')).errors
+            self.assertEqual(error.message,
+                f'{name} is in basics.myth. Write SUMMON "basics"; at the top to use it')

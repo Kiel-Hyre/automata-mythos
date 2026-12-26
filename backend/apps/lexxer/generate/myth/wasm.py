@@ -30,6 +30,7 @@ PLAIN = {
     'i64.or': 0x84, 'i64.xor': 0x85, 'i64.shr_u': 0x88,
     'f64.abs': 0x99, 'f64.neg': 0x9A, 'f64.floor': 0x9C, 'f64.trunc': 0x9D,
     'f64.nearest': 0x9E, 'f64.add': 0xA0, 'f64.sub': 0xA1, 'f64.mul': 0xA2, 'f64.div': 0xA3,
+    'f64.min': 0xA4, 'f64.max': 0xA5,
     'i32.wrap_i64': 0xA7, 'i64.extend_i32_u': 0xAD, 'i64.trunc_f64_s': 0xB0,
     'f64.convert_i64_s': 0xB9,
 }

@@ -1,4 +1,5 @@
-// The words of Mythos, and what to suggest while someone is typing
+// The words of Mythos, and the help that shows while someone is typing.
+// Everything here works on plain text, so it needs no page and no server.
 
 export const WORDS = {
   AND: "both are BLESSED",
@@ -33,20 +34,68 @@ export const WORDS = {
   SLAIN: "when no HEAD fits",
   SONG: "text",
   STOP: "leave the loop",
+  SUMMON: "use another file",
   TRIAL: "if",
   VERDICT: "else"
 };
 
-export const BUILTINS = {
-  length: "size of a SONG or array",
-  toGold: "change into GOLD",
-  toSilver: "change into SILVER",
-  toSong: "change into SONG"
+// The part of basics.myth that is built into the compiler
+export const NATIVE = {
+  MEASURE: {
+    parameters: ["SONG or array"],
+    detail: "How many characters or items it has."
+  },
+  LEAST: {
+    parameters: ["number a", "number b"],
+    detail: "The smallest of two numbers."
+  },
+  GREATEST: {
+    parameters: ["number a", "number b"],
+    detail: "The biggest of two numbers."
+  },
+  ABSOLUTE: {
+    parameters: ["number"],
+    detail: "The number without its minus sign."
+  }
+};
+
+// What goes between the ( ) of each word that has them
+export const PARENTHESES = {
+  ECHO: ["what to show", "Leave it empty to show an empty line."],
+  OFFER: ["name of a variable", "The answer someone types goes in there."],
+  TRIAL: ["condition", "Runs the block when the condition is BLESSED."],
+  RETRIAL: ["condition", "Tried when everything above it was CURSED."],
+  PROPHECY: ["condition", "Repeats as long as the condition is BLESSED."],
+  HYDRA: ["value", "Each HEAD has a value to compare it with."],
+  HEAD: ["value", "Runs when HYDRA has this value. End it with CHOP."],
+  CHRONO: [
+    "GOLD i PAST start FUTURE end DAY step",
+    "Counts from start to end, both included. DAY is 1 when you leave it out."
+  ],
+  HERMES: ["type name IN list", "Goes through an array or a SONG."],
+  GOLD: ["SONG or number", "Changes it into a whole number."],
+  SILVER: ["SONG or number", "Changes it into a number with decimals."],
+  SONG: ["any value", "Changes it into text."],
+  FATE: ["SONG", "Changes the text BLESSED or CURSED into a FATE."]
 };
 
 const TYPES = ["GOLD", "SILVER", "SONG", "FATE"];
-const STRING_OR_COMMENT = /"(?:[^"\\\n]|\\.)*"|\?\?.*/g;
-const CHEST = /\bCHEST\s+(\w+)\s*\|<\|([^|]*)/g;
+const STRING_OR_COMMENT = /"(?:[^"\\\n]|\\.)*"?|\?\?.*/g;
+const CHEST = /\bCHEST\s+(\w+)\s*\|<\|([^|]*)(?:\|>\|)?/g;
+const SUMMON = /\bSUMMON\s+"([^"\n]*)"/g;
+const QUEST = /((?:^[ \t]*\?\?.*\n)*)[ \t]*\bQUEST\s+(\w+)\s*\(([^()]*)\)/gm;
+
+const all = (pattern, text) => [...text.matchAll(pattern)];
+
+/** Same length, but nothing in strings and comments looks like code. */
+const mask = source =>
+  source.replace(STRING_OR_COMMENT, match => " ".repeat(match.length));
+
+/** The names of the files that a program asks for. */
+export const summonedBy = source =>
+  all(SUMMON, source.replace(/\?\?.*/g, "")).map(([, name]) =>
+    name.replace(/\.myth$/, "")
+  );
 
 /** The names that a statement like GOLD a[2] = {1, 2}, b declares. */
 function declaredBy(statement, types) {
@@ -62,15 +111,43 @@ function declaredBy(statement, types) {
   return names.split(",").flatMap(name => name.match(/\w+/) || []);
 }
 
-/** Everything a program declares: {names: {name: detail}, fields: {...}} */
-function declarations(source) {
-  const chests = [...source.matchAll(CHEST)];
-  const types = TYPES.concat(chests.map(([, name]) => name));
+/** Every QUEST: {name: {parameters, detail}}. The comment above it is its detail. */
+function questsIn(source) {
+  const quests = {};
+  const code = mask(source);
+  for (const { 0: match, 1: comment, 2: name, 3: inside, index } of all(
+    QUEST,
+    source
+  )) {
+    // Not one that is only mentioned in a comment
+    if (code.indexOf("QUEST", index) >= index + match.length) continue;
+    quests[name] = {
+      parameters: inside
+        .split(",")
+        .map(parameter => parameter.trim().replace(/\s+/g, " "))
+        .filter(Boolean),
+      detail: comment
+        .split("\n")
+        .map(line => line.replace(/^\s*\?\?\s*/, ""))
+        .join(" ")
+        .trim()
+    };
+  }
+  return quests;
+}
+
+/** What one file declares outside its OLYMPUS, or everything in it. */
+function declarationsIn(source, outsideOnly, knownTypes = []) {
+  let code = mask(source);
+  if (outsideOnly) code = code.split(/\bOLYMPUS\b/)[0];
+  const chests = all(CHEST, code);
+  const own = chests.map(([, name]) => name);
+  const types = [...TYPES, ...own, ...knownTypes];
   const names = {};
   const fields = {};
 
   for (const [, chest, body] of chests) {
-    names[chest] = "your CHEST";
+    names[chest] = "CHEST";
     for (const statement of body.split(";")) {
       for (const name of declaredBy(statement, types)) {
         fields[name] = fields[name]
@@ -80,63 +157,149 @@ function declarations(source) {
     }
   }
 
-  const rest = source.replace(CHEST, " ");
+  let rest = code.replace(CHEST, " ");
+  if (outsideOnly) {
+    // Leave out what is inside the blocks of each QUEST
+    let depth = 0;
+    rest = rest
+      .split(/(\|<\||\|>\|)/)
+      .filter(part => {
+        if (part === "|<|") depth += 1;
+        else if (part === "|>|") depth -= 1;
+        else return depth === 0;
+        return true;
+      })
+      .join("");
+  }
   for (const statement of rest.split(/;|\|<\||\|>\||:/)) {
-    for (const name of declaredBy(statement, types)) names[name] = "yours";
+    for (const name of declaredBy(statement, types)) names[name] = "variable";
   }
-  // Parameters and the names of loops
-  const inside = new RegExp(`[(,]\\s*(?:${types.join("|")})\\s+(\\w+)`, "g");
-  for (const [, name] of rest.matchAll(inside)) names[name] = "yours";
-  for (const [, name] of rest.matchAll(/\bQUEST\s+(\w+)/g)) {
-    names[name] = "your QUEST";
+  if (!outsideOnly) {
+    // Parameters and the names of loops
+    const inside = new RegExp(
+      `[(,]\\s*(?:${types.join("|")})\\s+(\\w+)`,
+      "g"
+    );
+    for (const [, name] of all(inside, rest)) names[name] = "variable";
   }
-  return { names, fields, types };
+  for (const [, name] of all(/\bQUEST\s+(\w+)/g, code)) names[name] = "QUEST";
+  return { names, fields, types: own };
+}
+
+/** Everything a program can use, with what it gets from other files. */
+function everythingIn(source, files) {
+  const found = { names: {}, fields: {}, quests: {}, types: [...TYPES] };
+  for (const name of new Set(summonedBy(source))) {
+    if (files[name] === undefined) continue;
+    const { names, fields, types } = declarationsIn(files[name], true);
+    for (const [word, kind] of Object.entries(names)) {
+      found.names[word] = `${kind} in ${name}`;
+    }
+    Object.assign(found.fields, fields);
+    Object.assign(found.quests, questsIn(files[name]));
+    found.types.push(...types);
+    if (name === "basics") {
+      Object.assign(found.quests, NATIVE);
+      for (const word of Object.keys(NATIVE)) {
+        found.names[word] = "QUEST in basics";
+      }
+    }
+  }
+  const { names, fields, types } = declarationsIn(source, false, found.types);
+  for (const [word, kind] of Object.entries(names)) {
+    found.names[word] = `your ${kind}`;
+  }
+  Object.assign(found.fields, fields);
+  Object.assign(found.quests, questsIn(source));
+  found.types.push(...types);
+  return found;
+}
+
+/** The ones that start with what was typed, the same capitals first. */
+function startingWith(typed, words) {
+  const rank = ({ text }) => (text.startsWith(typed) ? 0 : 1);
+  const options = Object.entries(words)
+    .filter(([word]) => word.toLowerCase().startsWith(typed.toLowerCase()))
+    .map(([text, detail]) => ({ text, detail }))
+    .sort((a, b) => rank(a) - rank(b) || (a.text < b.text ? -1 : 1));
+  return options.length === 1 && options[0].text === typed ? [] : options;
 }
 
 /**
  * What could the word at the cursor become?
  * @param {string} before the program up to the cursor
  * @param {string} after the rest of it
+ * @param {Object<string, string>} files the text of the other files by name
  * @returns {{typed: string, options: {text: string, detail: string}[]}}
  */
-export function suggest(before, after) {
-  const typed = before.match(/\w*$/)[0];
-  const nothing = { typed, options: [] };
-  const line = before
-    .slice(before.lastIndexOf("\n") + 1, before.length - typed.length)
-    .replace(STRING_OR_COMMENT, match => (match[0] === '"' ? '""' : "??"));
-  const inText = line.replace(/""/g, "").includes('"');
-  if (inText || line.includes("??") || /^\d/.test(typed)) return nothing;
-
-  // Leave out the word itself, it isn't finished yet
-  const { names, fields, types } = declarations(
-    `${before.slice(0, before.length - typed.length)} ${after.replace(
-      /^\w*/,
-      ""
-    )}`.replace(STRING_OR_COMMENT, match => (match[0] === '"' ? '""' : ""))
-  );
-
-  const start = line.trimEnd();
-  let words;
-  if (start.endsWith(".")) {
-    if (/(?:^|\W)\d+\.$/.test(start)) return nothing;
-    words = fields;
-  } else if (
-    // Someone is making up a new name here
-    new RegExp(`\\b(?:${types.join("|")}|CHEST|QUEST)$`).test(start) ||
-    !typed
-  ) {
-    return nothing;
-  } else {
-    words = { ...BUILTINS, ...names, ...WORDS };
+export function suggest(before, after, files = {}) {
+  const line = before.slice(before.lastIndexOf("\n") + 1);
+  const [, file] = line.match(/^\s*SUMMON\s+"([^"]*)$/) || [];
+  if (file !== undefined) {
+    const names = Object.keys(files).map(name => [name, `${name}.myth`]);
+    return { typed: file, options: startingWith(file, Object.fromEntries(names)) };
   }
 
-  const options = Object.entries(words)
-    .filter(([word]) => word.toLowerCase().startsWith(typed.toLowerCase()))
-    .map(([text, detail]) => ({ text, detail }));
-  // The ones with the same capitals first, then from A to Z
-  const rank = ({ text }) => (text.startsWith(typed) ? 0 : 1);
-  options.sort((a, b) => rank(a) - rank(b) || (a.text < b.text ? -1 : 1));
-  if (options.length === 1 && options[0].text === typed) return nothing;
-  return { typed, options };
+  const typed = before.match(/\w*$/)[0];
+  const nothing = { typed, options: [] };
+  const start = before.slice(0, before.length - typed.length);
+  if (/^\d/.test(typed) || inText(line)) return nothing;
+
+  // Leave out the word itself, it isn't finished yet
+  const { names, fields, types } = everythingIn(
+    `${start} ${after.replace(/^\w*/, "")}`,
+    files
+  );
+  const code = mask(line.slice(0, line.length - typed.length)).trimEnd();
+  if (code.endsWith(".")) {
+    const isNumber = /(?:^|\W)\d+\.$/.test(code);
+    return isNumber
+      ? nothing
+      : { typed, options: startingWith(typed, fields) };
+  }
+  // Someone is making up a new name here
+  const isNew = new RegExp(`\\b(?:${types.join("|")}|CHEST|QUEST)$`).test(code);
+  if (isNew || !typed) return nothing;
+  return { typed, options: startingWith(typed, { ...names, ...WORDS }) };
+}
+
+/** Is the end of this line inside a string or a comment? */
+function inText(line) {
+  const last = all(STRING_OR_COMMENT, line).pop();
+  if (!last || last.index + last[0].length < line.length) return false;
+  return last[0].startsWith("??") || !/^"(?:[^"\\]|\\.)*"$/.test(last[0]);
+}
+
+/**
+ * Which ( is the cursor in, and what goes there?
+ * @returns {?{name: string, parameters: string[], active: number,
+ *   detail: string, start: number}} start is where the name begins
+ */
+export function parameterHelp(before, after, files = {}) {
+  const code = mask(before);
+  let depth = 0;
+  let active = 0;
+  let open = code.length - 1;
+  for (; open >= 0; open--) {
+    const character = code[open];
+    if (")]}".includes(character)) depth += 1;
+    else if ("([{".includes(character)) {
+      if (depth === 0) break;
+      depth -= 1;
+    } else if (character === "," && depth === 0) active += 1;
+    // Never past the end of the statement
+    else if (character === ";" || character === "|") return null;
+  }
+  if (open < 0 || code[open] !== "(") return null;
+  const [, spaceBefore, name] =
+    code.slice(0, open).match(/(QUEST\s+)?(\w+)\s*$/) || [];
+  if (!name || spaceBefore) return null;
+  const start = code.slice(0, open).lastIndexOf(name);
+
+  if (PARENTHESES[name]) {
+    const [parameter, detail] = PARENTHESES[name];
+    return { name, parameters: [parameter], active: 0, detail, start };
+  }
+  const { quests } = everythingIn(`${before} ${after}`, files);
+  return quests[name] ? { name, ...quests[name], active, start } : null;
 }

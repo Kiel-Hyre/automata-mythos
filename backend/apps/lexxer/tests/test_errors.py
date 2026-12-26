@@ -71,7 +71,9 @@ class SyntaxErrorTests(ErrorTestCase):
             ('GOLD ECHO = 5;', (2, 6, "'ECHO', which is a reserved word")),
             ('GOLD x = ;', (2, 10, "Expected a value but found ';'")),
             ('ECHO(1 + );', (2, 10, "Expected a value but found ')'")),
-            ('ECHO(length(1,));', (2, 15, "Expected a value but found ')'")),
+            ('GOLD x; x++;', (2, 11, 'Mythos has no ++. Write x += 1; instead')),
+            ('GOLD x; ECHO(x--);', (2, 17, 'Mythos has no --. Write x -= 1; instead')),
+            ('ECHO(MEASURE(1,));', (2, 16, "Expected a value but found ')'")),
             ('TRIAL (1 == 1) ECHO(1);', (2, 16, "Expected '|<|' to open a block")),
             ('TRIAL 1 == 1 |<| |>|', (2, 7, "Expected '(' but found '1'")),
             ('VERDICT |<| |>|', (2, 1, 'VERDICT must come right after a TRIAL')),
@@ -103,10 +105,10 @@ class SemanticErrorTests(ErrorTestCase):
             ('TRIAL (BLESSED) |<| GOLD x; |>| x = 1;', (2, 33, "'x' is not declared")),
             ('CHRONO (GOLD i PAST i FUTURE 2) |<| |>|', (2, 21, "'i' is not declared")),
             ('GOLD x;\nSONG x;', (3, 6, "'x' is already declared in this block")),
-            ('lenght("a");', (2, 1, "no QUEST named 'lenght'. Did you mean 'length'?")),
+            ('Mesure("a");', (2, 1, "no QUEST named 'Mesure'. Did you mean 'MEASURE'?")),
             ('Hero h;', (2, 1, "There is no CHEST named 'Hero'")),
             ('GOLD x; x(1);', (2, 9, "'x' is not a QUEST")),
-            ('ECHO(length);', (2, 6, "'length' is a QUEST. Call it")),
+            ('ECHO(MEASURE);', (2, 6, "'MEASURE' is a QUEST. Call it")),
         ])
         self.assertErrors('GOLD a;\nQUEST a() |<| |>|\n' + olympus(''),
             (2, 7, "'a' is already declared on line 1"))
@@ -121,9 +123,9 @@ class SemanticErrorTests(ErrorTestCase):
 
     def test_types(self):
         self.assertBodyErrors([
-            ('GOLD x = "text";', (2, 10, 'x needs GOLD but got SONG. Use toGold(...)')),
+            ('GOLD x = "text";', (2, 10, 'x needs GOLD but got SONG. Use GOLD(...)')),
             ('GOLD x = 1.5;', (2, 10, 'to drop the decimals')),
-            ('SONG s = 5;', (2, 10, 'Use toSong(...)')),
+            ('SONG s = 5;', (2, 10, 'Use SONG(...)')),
             ('FATE f = 1;', (2, 10, 'f needs FATE but got GOLD')),
             ('GOLD x; x += 1.5;', (2, 14, 'x needs GOLD but got SILVER')),
             ('GOLD x; x += "a";', (2, 14, 'x needs GOLD but got SONG')),
@@ -145,9 +147,8 @@ class SemanticErrorTests(ErrorTestCase):
             ('GOLD x; ECHO(x.y);', (2, 16, 'GOLD has no fields')),
             ('GOLD x; ECHO(x[0]);', (2, 15, '[ ] needs an array or a SONG')),
             ('ECHO(9223372036854775808);', (2, 6, 'too big for GOLD')),
-            ('ECHO(length(5));', (2, 13, 'length takes a SONG or an array, not GOLD')),
-            ('ECHO(toGold(BLESSED));', (2, 13, 'toGold takes a SONG, GOLD or SILVER')),
-            ('ECHO(length("a", "b"));', (2, 6, 'length takes 1 value but got 2')),
+            ('ECHO(GOLD(BLESSED));', (2, 11, 'GOLD(...) converts SONG, GOLD or SILVER, not FATE')),
+            ('GOLD a[1]; ECHO(SONG(a));', (2, 22, 'not an array (GOLD[])')),
         ])
 
     def test_arrays(self):
