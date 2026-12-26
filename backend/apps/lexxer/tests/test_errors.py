@@ -139,7 +139,7 @@ class SemanticErrorTests(ErrorTestCase):
             ('ECHO(NONE);', (2, 6, "ECHO can't show NONE")),
             ('TRIAL (1) |<| |>|', (2, 8, 'TRIAL needs a FATE (BLESSED or CURSED) but got GOLD')),
             ('PROPHECY ("a") |<| |>|', (2, 11, 'PROPHECY needs a FATE')),
-            ('HYDRA (1) |<| HEAD ("a"): |>|', (2, 21, 'This HEAD needs GOLD but got SONG')),
+            ('HYDRA (1) |<| HEAD ("a"): CHOP; |>|', (2, 21, 'This HEAD needs GOLD but got SONG')),
             ('CHRONO (SONG s PAST 1 FUTURE 2) |<| |>|', (2, 14, 'counts with GOLD or SILVER')),
             ('CHRONO (GOLD i PAST 1 FUTURE 2 DAY 0) |<| |>|', (2, 36, 'DAY 0 would never move')),
             ('HERMES (GOLD i IN 5) |<| |>|', (2, 19, 'HERMES needs an array or a SONG')),
@@ -200,6 +200,23 @@ class SemanticErrorTests(ErrorTestCase):
             with self.subTest(body):
                 self.assertErrors(f'QUEST f() REWARD GOLD |<| {body} |>|\n' + olympus(''),
                     (1, 7, 'can reach its end without a BESTOW'))
+
+    def test_a_head_must_end(self):
+        needs = 'This HEAD needs CHOP; at its end'
+        self.assertBodyErrors([
+            ('HYDRA (1) |<|\nHEAD (1): ECHO(1);\nHEAD (2): ECHO(2);\nSLAIN: ECHO(3); |>|', (3, 1, needs), (4, 1, needs)),
+            ('HYDRA (1) |<|\nHEAD (1): ECHO(1); |>|', (3, 1, needs)),
+            ('HYDRA (1) |<|\nHEAD (1): |>|', (3, 1, needs)),
+            ('HYDRA (1) |<|\nHEAD (1): TRIAL (1 > 2) |<| CHOP; |>|\nSLAIN: |>|', (3, 1, needs)),
+            ('HYDRA (1) |<|\nHEAD (1): HYDRA (2) |<| HEAD (2): CHOP; |>|\nSLAIN: |>|', (3, 1, needs)),
+            ('HYDRA (1) |<|\nHEAD (1): PROPHECY (BLESSED) |<| STOP; |>|\nSLAIN: |>|', (3, 1, needs)),
+        ])
+        for body in ('HEAD (1): ECHO(1); CHOP;', 'HEAD (1): SLAIN: ECHO(1);', 'HEAD (1): HEAD (2): STOP;',
+                'HEAD (1): SKIP; SLAIN: ECHO(1);', 'HEAD (1): PROPHECY (BLESSED) |<| ECHO(1); |>|',
+                'HEAD (1): TRIAL (1 > 2) |<| STOP; |>| VERDICT |<| CHOP; |>|'):
+            with self.subTest(body):
+                self.assertErrors(olympus(f'PROPHECY (1 > 2) |<| HYDRA (1) |<| {body} |>| |>|'))
+        self.assertErrors('QUEST f() |<| HYDRA (1) |<| HEAD (1): BESTOW; |>| |>|\n' + olympus('f();'))
 
     def test_words_in_the_wrong_place(self):
         self.assertBodyErrors([

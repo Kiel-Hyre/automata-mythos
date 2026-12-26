@@ -47,6 +47,7 @@ their syntax.
 ### Changed
 
 - A comma after the last value, as in `f(1,)`, is now an error.
+- A `HEAD` has to end with `CHOP;`. Without statements it shares the next one.
 - The site doesn't start without a `SECRET_KEY`. **If you deployed Mythos with
   the key from `production.env`, replace it.** It was public.
 - Django 5.2 and Vue CLI 5. Packages that nothing used are gone.

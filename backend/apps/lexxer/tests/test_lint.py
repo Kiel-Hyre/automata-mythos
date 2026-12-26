@@ -59,10 +59,8 @@ class LintTests(unittest.TestCase):
 
     def test_hydra(self):
         self.assertBodyWarnings([
-            ('HYDRA (1) |<| HEAD (1): ECHO(1); |>|', (2, 1, 'when no HEAD fits')),
-            ('HYDRA (1 < 2) |<| HEAD (CURSED): CHOP; HEAD (BLESSED): ECHO(1); |>|',),
-            ('HYDRA (1) |<|\nHEAD (1): ECHO(1);\nHEAD (2): ECHO(2); SLAIN: |>|', (3, 1, 'has no CHOP'),
-                (4, 1, 'has no CHOP')),
+            ('HYDRA (1) |<| HEAD (1): ECHO(1); CHOP; |>|', (2, 1, 'when no HEAD fits')),
+            ('HYDRA (1 < 2) |<| HEAD (CURSED): CHOP; HEAD (BLESSED): ECHO(1); CHOP; |>|',),
             ('HYDRA (1) |<|\nHEAD (1): ECHO(1); CHOP;\nHEAD (1): ECHO(2); CHOP; SLAIN: |>|',
                 (4, 1, 'line 3 has the same value')),
             ('HYDRA (1) |<|\nHEAD (1):\nHEAD (2): ECHO(2); CHOP;\nSLAIN: ECHO(3); |>|',),

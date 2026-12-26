@@ -114,15 +114,12 @@ class Linter:
 
     def lint_Hydra(self, node):
         seen = {}
-        for i, head in enumerate(node.heads):
+        for head in node.heads:
             value = literal(head.value)
             if value in seen:
                 self.warn(head, f'This HEAD never runs first, line {seen[value]} has the same value')
             elif value is not None:
                 seen[value] = head.line
-            is_last = i == len(node.heads) - 1 and node.slain is None
-            if head.body and not is_last and not leaves(head.body):
-                self.warn(head, 'This HEAD has no CHOP at its end, so the next one runs too')
         covers_all = node.subject.type is FATE and len(seen) == 2
         if node.slain is None and not covers_all:
             self.warn(node, 'Nothing happens when no HEAD fits. Add SLAIN to say what should')
@@ -162,12 +159,3 @@ def literal(node):
     if isinstance(node, n.Num):
         return float(node.text)
     return (type(node), node.value) if isinstance(node, (n.Text, n.Bool)) else None
-
-
-def leaves(block):
-    """True when a block always ends in CHOP, STOP, SKIP or BESTOW."""
-    return any(
-        isinstance(s, n.Jump) or never_ends(s) or (
-            isinstance(s, n.Trial) and s.verdict is not None
-            and all(leaves(inner) for inner in s.blocks()))
-        for s in block)

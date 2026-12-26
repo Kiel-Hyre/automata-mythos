@@ -418,9 +418,13 @@ class Checker:
             self.error(node.subject, f"HYDRA can't compare {article(subject)}")
             subject = UNKNOWN
         self.inside.append('hydra')
-        for head in node.heads:
+        for i, head in enumerate(node.heads):
             head.value = self.convert(head.value, subject, 'This HEAD')
             self.check_block(head.body)
+            # Without statements, a HEAD shares the ones of the next block
+            is_last = i == len(node.heads) - 1 and node.slain is None
+            if (head.body or is_last) and not leaves(head.body):
+                self.error(head, 'This HEAD needs CHOP; at its end')
         self.check_block(node.slain or [])
         self.inside.pop()
 
@@ -731,14 +735,23 @@ def never_ends(node):
         return node.verdict is not None and always_bestows(node.verdict) and all(
             always_bestows(body) for _, body in node.branches)
     if isinstance(node, n.Hydra):
-        # A HEAD without CHOP falls into the next one, so only the last
-        # block has to BESTOW, as long as nothing leaves early.
+        # Every HEAD leaves by itself or shares the next block, so SLAIN has
+        # to BESTOW, and no HEAD may go to the end of the HYDRA with a CHOP.
         return node.slain is not None and always_bestows(node.slain) and not any(
             has_jump(head.body, 'CHOP') for head in node.heads) and not has_jump(node.slain, 'CHOP')
     if isinstance(node, n.Prophecy):
         forever = isinstance(node.condition, n.Bool) and node.condition.value
         return forever and not has_jump(node.body, 'STOP')
     return False
+
+
+def leaves(block):
+    """True when a block always ends in CHOP, STOP, SKIP or BESTOW."""
+    return any(
+        isinstance(s, n.Jump) or never_ends(s) or (
+            isinstance(s, n.Trial) and s.verdict is not None
+            and all(leaves(inner) for inner in s.blocks()))
+        for s in block)
 
 
 def has_jump(statements, word):

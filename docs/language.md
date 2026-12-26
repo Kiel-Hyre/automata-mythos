@@ -55,7 +55,8 @@ OLYMPUS |<|
 | `FATE` | yes or no | `BLESSED`, `CURSED` | `CURSED` |
 
 - `GOLD` goes from -9223372036854775808 to 9223372036854775807. An answer past
-  either end stops the program with an error.
+  either end stops the program with an error. Many other languages jump to the
+  other end instead, so a very big number suddenly turns negative.
 - `SILVER` is a 64-bit floating point number. It is shown with up to 5
   decimals.
 - In a `SONG`, write `\n` for a new line, `\t` for a tab, `\"` for a quotation
@@ -148,9 +149,8 @@ TRIAL (hp > 50) |<|
 
 The condition has to be a `FATE`. Write `hp != 0`, not just `hp`.
 
-`HYDRA` compares one value with each `HEAD`, and starts running at the first
-one that is equal. `CHOP` leaves the `HYDRA`. Without it, the next `HEAD` runs
-too. `SLAIN` comes last and runs when no `HEAD` was equal.
+`HYDRA` compares one value with each `HEAD`, and runs the first one that is
+equal. `SLAIN` comes last and runs when no `HEAD` was equal.
 
 ```mythos
 GOLD day = 6;
@@ -164,10 +164,20 @@ HYDRA (day) |<|
 |>|
 ```
 
+Every `HEAD` has to end with `CHOP;`. Forgetting it is an error, so one `HEAD`
+never runs into the next by accident. `BESTOW`, `STOP` and `SKIP` can end it too.
+
+A `HEAD` holds a value, not a condition. For something like `day > 5`, use
+`TRIAL`.
+
+To give several values the same answer, write their `HEAD`s right after each
+other, like 6 and 7 above.
+
 ## Repeating: CHRONO, HERMES and PROPHECY
 
-`CHRONO` counts from `PAST` to `FUTURE`, **including both**. `DAY` is the step.
-It is 1 when left out, and can be negative to count down.
+`CHRONO` counts from `PAST` to `FUTURE`, **including both**: `PAST 1 FUTURE 3`
+is 1, 2 and 3. `DAY` is the step. It is 1 when left out, and can be negative to
+count down.
 
 ```mythos
 CHRONO (GOLD i PAST 1 FUTURE 3) |<| ECHO(i); |>|            ?? 1 2 3
@@ -326,7 +336,9 @@ OLYMPUS |<|
 |>|
 ```
 
-- A name can only be declared once in all the files of a program together.
+- Two files of one program can't both have a `QUEST hit`, because `hit(ajax, 30)`
+  could then mean either one. That goes for `QUEST`s, `CHEST`s and variables
+  outside a block. Names inside a block are free: every quest can have its own `i`.
 - A file can only use what is in the files it summons itself. When `main`
   summons `arena`, and `arena` summons `weapons`, then `main` needs its own
   `SUMMON "weapons";` to use what is in there.
@@ -374,10 +386,11 @@ wrong: Mythos tells you, with the line, and never goes on with a wrong value.
 - a condition that isn't a `FATE`, such as `TRIAL (x = 1)`
 - changing a `PANDORA`, or the counter of a `CHRONO`
 - a quest with a `REWARD` that can end without a `BESTOW`
+- a `HEAD` that can end without a `CHOP`
 
 **It warns** about programs that run but probably don't do what you mean, such
-as a variable that is never used, code that can never run, a `HEAD` without a
-`CHOP`, or an array item that doesn't exist.
+as a variable that is never used, code that can never run, or an array item that
+doesn't exist.
 
 **While it runs**, the program stops with an explanation instead of
 

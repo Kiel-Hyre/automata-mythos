@@ -234,14 +234,14 @@ class FlowTests(RunTestCase):
             QUEST pick(GOLD n) |<|
               HYDRA (n) |<|
                 HEAD (1): ECHO("one"); CHOP;
-                HEAD (2): ECHO("two");
-                HEAD (3): ECHO("three"); CHOP;
+                HEAD (2):
+                HEAD (3): ECHO("two or three"); CHOP;
                 SLAIN: ECHO("other");
               |>|
             |>|
             '''
         self.assertPrints(source + olympus('pick(1); pick(2); pick(3); pick(4);'),
-            'one', 'two', 'three', 'three', 'other')
+            'one', 'two or three', 'two or three', 'other')
 
     def test_hydra_with_songs_and_loops(self):
         self.assertPrints(olympus('''
