@@ -40,9 +40,9 @@ export function readDocument(name) {
 /** What the editor gets for a program or a piece of one. */
 function toProgram(code, heading) {
   // The first line can say which file this is: ?? party.myth
-  const [comment, file] = code.match(/^\?\? (\w+)\.myth\n/) || [""];
+  const [comment, file] = code.match(/^\?\? ([\w/]+)\.myth\n/) || [""];
   const text = code.slice(comment.length) + "\n";
-  if (file) return { name: file, program: text };
+  if (file) return { name: file.replace(/\//g, "."), program: text };
 
   const name = heading
     .toLowerCase()

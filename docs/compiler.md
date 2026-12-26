@@ -2,21 +2,24 @@
 
 ```
  source text
-     |  lex.py       cut into tokens
-     |  compiler.py  find the files it summons, and cut those up too
-     |  syn.py       build a syntax tree
-     |  check.py     give names and values a meaning and a type
-     |  lint.py      warn about what is probably a mistake
-     |  optimize.py  work out what is already known
-     |  codegen.py   write WebAssembly instructions
-     |  wasm.py      encode them
+     |  lexer.rs      cut into tokens
+     |  compiler.rs   find the files it summons, and cut those up too
+     |  parser.rs     build a syntax tree
+     |  checker.rs    give names and values a meaning and a type
+     |  linter.rs     warn about what is probably a mistake
+     |  optimizer.rs  work out what is already known
+     |  codegen.rs    write WebAssembly instructions
+     |  wasm.rs       encode them
      v
- .wasm module ---> the browser runs it (src/runtime/)
+ .wasm module ---> Node.js runs it (myth/runner/)
 ```
 
-The compiler is in `backend/apps/lexxer/generate/myth/`. `compile_source` in
-`compiler.py` runs every step, and stops at the first one that finds errors.
-The terminal shows the steps of every run:
+The compiler is written in [Rust](https://www.rust-lang.org/), without any
+library, and is in `myth/src/`. It is compiled to WebAssembly itself, into the
+file `myth/compiler.wasm`. That way it runs everywhere, and can't touch anything:
+text goes in, and a program or a list of errors comes out. `compiler.rs` runs
+every step, and stops at the first one that finds errors. The terminal shows the
+steps:
 
 ```
 Lexer           20 tokens
@@ -28,40 +31,35 @@ Code generator  819 bytes of WebAssembly
 ```
 
 It is a compiler and not an interpreter: it never runs your program, it only
-turns it into a WebAssembly module. **The server only compiles.** Programs run
-in the visitor's own browser, so nothing a visitor writes is ever executed on
-the server.
+turns it into a WebAssembly module. Node.js, or a browser, then turns that into
+the machine code of your computer and runs it.
 
-## 1. Lexer: `lex.py`
+## 1. Lexer: `lexer.rs`
 
-Turns text into tokens, such as `GOLD`, `ID` and `PLUS_OP`. Each `t_` method has
-a regular expression in its docstring. [PLY](https://www.dabeaz.com/ply/)
-combines them into one automaton. PLY itself is in `generate/ply/`.
+Turns text into tokens, such as `GOLD`, `ID` and `PLUS_OP`. It looks at one
+character to know what starts there: a name, a number, a text, a comment or a
+sign. Then it reads on until that ends.
 
-When there is a `SUMMON` at the top, the **Summoner** in `compiler.py` looks for
+When there is a `SUMMON` at the top, the **Summoner** in `compiler.rs` looks for
 that file among the other files of the project and in `library/`. It cuts them
-into tokens too, and stops when files need each other in a circle. After
-`SUMMON "arena" AS a;` the parser gets `a.hit` as one name, so it fits wherever
-a name does.
+into tokens too, and stops when files need each other in a circle.
 
-## 2. Parser: `syn.py`
+## 2. Parser: `parser.rs`
 
-Checks that the tokens form a program, and builds the tree from `nodes.py`.
-Each `p_` method has a grammar rule in its docstring, and PLY turns those into
-an LALR(1) parsing table.
+Checks that the tokens form a program, and builds the tree from `nodes.rs`. Every
+part of the language has a method that reads it: the one for `TRIAL` reads a `(`,
+asks for an expression, reads a `)`, and asks for a block. A block can have a
+`TRIAL` in it again, so these methods call each other. This is called *recursive
+descent*.
 
-`1 + 2 * 3` becomes a tree with the `*` below the `+`. That comes from the
-`precedence` table at the top of the class.
+`1 + 2 * 3` becomes a tree with the `*` below the `+`. Every operator has a
+strength, and the stronger ones take their values first.
 
-The grammar has no conflicts, and a test keeps it that way. If you add a rule
-and `test_the_grammar_has_no_conflicts` fails, two rules can match the same
-text.
+On an unexpected token, the parser knows which tokens would have been fine. If a
+`;` or a closing bracket is the missing piece, it reports that, adds it and goes
+on, so you see more than one mistake at a time.
 
-On an unexpected token, `p_error` works out which tokens would have been fine.
-If a `;` or a closing bracket is the missing piece, it reports that, adds it
-and goes on, so you see more than one mistake at a time.
-
-## 3. Checker: `check.py`
+## 3. Checker: `checker.rs`
 
 `GOLD x = "text";` has perfect grammar, but makes no sense. The checker walks
 the tree and
@@ -80,11 +78,11 @@ is. The checker copies the quest for that type, unless there already is such a
 copy, and checks the copy like any other quest. In the **WebAssembly** tab they
 are called `$quest_last<GOLD>` and `$quest_last<SONG>`.
 
-After that the **linter** in `lint.py` looks for programs that are right but
+After that the **linter** in `linter.rs` looks for programs that are right but
 strange, like a variable that nothing uses. Those are warnings, and don't stop
 the program.
 
-## 4. Optimizer: `optimize.py`
+## 4. Optimizer: `optimizer.rs`
 
 Makes the tree smaller, without changing what the program does:
 
@@ -95,7 +93,7 @@ Makes the tree smaller, without changing what the program does:
 Something that would go wrong, like `1 / 0`, is left as it is. The program then
 still stops at that line with an explanation.
 
-## 5. Code generator: `codegen.py`
+## 5. Code generator: `codegen.rs`
 
 Walks the tree once more and writes instructions. WebAssembly is a stack
 machine: each instruction takes its inputs from a stack and puts its answer
@@ -115,7 +113,7 @@ Press **Run** and open the **WebAssembly** tab to see it for your own programs.
 From the command line:
 
 ```
-python manage.py myth examples/fizzbuzz.myth --wat
+myth examples/fizzbuzz.myth --wat
 ```
 
 | Mythos | WebAssembly |
@@ -131,7 +129,7 @@ holds one, the program has to look up which quest that is. Every quest that is
 used like that gets a place in a table, and `call_indirect` runs the one at that
 place.
 
-`wasm.py` writes the result in two ways: the binary format that browsers load,
+`wasm.rs` writes the result in two ways: the binary format that computers load,
 and the text format for people. It leaves out every function the program doesn't
 use.
 
@@ -140,17 +138,38 @@ use.
 WebAssembly has numbers and memory, but no text, arrays or printing. Two parts
 fill that in:
 
-- `runtime.py` has functions written in WebAssembly that are added to the
+- `runtime.txt` has functions written in WebAssembly that are added to the
   program: handing out memory, joining `SONG`s, showing numbers, checking
   indexes.
-- `src/runtime/mythos.mjs` gives the program the four functions it can't do
-  without the browser: `echo`, `offer`, `pow` and `fail`.
+- `myth/runner/mythos.mjs` gives the program what it can't do by itself: `echo`,
+  `offer`, `pow`, `fail`, and what the libraries ask of the computer.
 
-In the browser, `program.js` runs the module in a worker, so that an endless
-loop can't freeze the page. A worker can't wait for you to type. When `OFFER`
-has nothing to read, the worker ends, and after your answer the program starts
-over with all the answers so far. A program does the same thing every time, so
-you don't notice.
+### The libraries
+
+The files in `myth/library/` are Mythos, and are compiled together with your
+program. Sorting a list, reading JSON and working out a sine are all quests that
+you can read. A `QUEST` without a block, like
+`QUEST read(SONG path) REWARD SONG;` in `std.files`, is one of two things:
+
+- an instruction of WebAssembly, such as `f64.sqrt` for `std.math.root`
+- something that only the computer can do, such as reading a file. That is a
+  function in `myth/runner/computer.mjs`, or in `myth/page.mjs` for the page
+
+Only the files of Mythos itself can have such a quest.
+
+### Locks
+
+A program can only do what is in its imports, so it can't reach anything by
+itself. For what it asks of the computer there are two locks.
+
+1. `computer.mjs` looks at every path before it is used, also at where links
+   point to, and refuses what is outside the folder.
+2. The program runs in a Node.js process that is started with `--permission`.
+   Node.js itself then refuses all other files and programs.
+
+On the page the process can't write at all and only read Mythos itself. Its files
+are in memory, and it has nothing of the settings of the server. Django ends it
+when it takes too long.
 
 ### Giving memory back
 
@@ -171,11 +190,11 @@ new, like one with only numbers, has no collector at all.
 
 It only runs at the start of a quest and of each round of a loop. In the middle
 of a calculation there could be an address that isn't in any variable yet, so
-where a calculation calls a quest, `keep` in `codegen.py` puts that address in
+where a calculation calls a quest, `keep` in `codegen.rs` puts that address in
 the frame first.
 
 A mistake here would only show when the collector runs at a bad moment.
-`test_memory.py` therefore runs every test program again with the collector
+`stress.test.mjs` therefore runs the test programs again with the collector
 running at every chance, and writes over all memory that is given back.
 
 ### Copying with GEMINI
@@ -186,35 +205,38 @@ something it meets twice is copied once, and a circle comes to an end. It keeps
 its own list of what is left to do instead of calling itself, so a very long
 chain of `CHEST`s is no problem.
 
-The top of `runtime.py` explains how values are laid out in memory.
+The top of `runtime.rs` explains how values are laid out in memory.
 
-## The formatter: `format.py`
+## The formatter: `formatter.rs`
 
 It works on tokens and not on the tree, because the tree has no comments. It
 only changes the space between tokens, so it can't change what a program does.
 
 ## Limits
 
-- A program can use up to 256 MB at the same time.
-- A program stops after showing 10,000 lines.
-- A file can be up to 100,000 characters. A project can have 50 files, and
-  300,000 characters in all of them together.
+- A program can use up to 256 MB at the same time, and 64 MB on the page.
+- Expressions and blocks can be 400 deep in each other, arrays 32 and `CHEST`s
+  100. A quest can have 100 parameters.
+- On the page, a program can be busy for 10 seconds and show 10,000 lines. A file
+  can be up to 100,000 characters. A project can have 50 files, and 300,000
+  characters in all of them together.
 
 ## Adding something to the language
 
 As an example, this is what a `DOUBLE(x)` expression would take:
 
-1. `lex.py`: add `"DOUBLE": 'DOUBLE'` to `reserved_words`.
-2. `nodes.py`: add a `Double` node.
-3. `syn.py`: add a rule `expression : DOUBLE OPPAR expression CLPAR` that builds
-   the node.
-4. `check.py`: add `expr_Double`, which checks the value and returns the type.
-5. `codegen.py`: add `expr_Double`, which writes the instructions.
-6. `format.py`: add it to `CALLABLE`, so that no space comes before the `(`.
-7. `src/editor/words.mjs`: add it to `WORDS`, for the colors and suggestions.
+1. `lexer.rs`: add `Double "DOUBLE" "reserved word"` to the list of tokens.
+2. `nodes.rs`: add a kind of node, `Double { value: Id }`.
+3. `parser.rs`: read `DOUBLE`, `(`, an expression and `)`, and add the node.
+4. `checker.rs`: check the value and give back the type.
+5. `codegen.rs`: write the instructions.
+6. `src/editor/words.mjs`: add it to `WORDS`, for the colors and suggestions.
+7. Run `node build.mjs` in the folder `myth`.
 8. Add tests, use it in `examples/odyssey.myth`, and describe it in
    [language.md](language.md). Tests fail when you forget the example or the
    suggestions.
 
-If it can be written in Mythos, it is easier to add a quest to
-`library/basics.myth`.
+Rust helps here: it points out most places that don't know the new node yet.
+
+If it can be written in Mythos, it is easier to add a quest to a file in
+`myth/library/`.

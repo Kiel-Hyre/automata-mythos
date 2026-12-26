@@ -18,7 +18,7 @@
           <button
             v-if="part.program"
             type="button"
-            :aria-label="`Open ${part.name}.myth in the editor`"
+            :aria-label="`Open ${pathOf(part.name)} in the editor`"
             @click="open(part)"
           >
             Open in editor
@@ -36,6 +36,7 @@
 import { CodeMirror } from "vue-codemirror";
 import "codemirror/addon/runmode/runmode";
 
+import { pathOf } from "@/editor/words.mjs";
 import { headingId, readDocument } from "@/guide";
 
 export default {
@@ -58,6 +59,7 @@ export default {
     this.scroll();
   },
   methods: {
+    pathOf,
     /** Go to the section, or to the start. */
     async scroll() {
       await this.$nextTick();

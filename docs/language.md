@@ -20,6 +20,7 @@ Everything Mythos can do, with short examples. If you are new, start with the
 - [ORACLE: which type is it?](#oracle-which-type-is-it)
 - [SUMMON: several files](#summon-several-files)
 - [The basics](#the-basics)
+- [The libraries](#the-libraries)
 - [Safety nets](#safety-nets)
 - [Left out on purpose](#left-out-on-purpose)
 - [All reserved words](#all-reserved-words)
@@ -45,7 +46,8 @@ OLYMPUS |<|
 
 - `|<|` opens a block and `|>|` closes it.
 - Statements end with `;`.
-- `??` starts a comment that runs to the end of the line.
+- `??` starts a comment that runs to the end of the line. `?*` starts one that
+  runs until `*?`, also over several lines.
 - Names use letters, digits and `_`, and can't start with a digit. `hero` and
   `Hero` are different names.
 
@@ -609,6 +611,31 @@ OLYMPUS |<|
 Without `AS`, everything keeps its own name, as in `hit(ajax, 30)`. Both ways
 are fine, and one file can use both.
 
+### Folders
+
+A file can be in a folder. Write a dot where the folder ends, and use the whole
+name to call what is in it. This is how you make a library of your own:
+
+```mythos
+?? tools/text.myth
+QUEST shout(SONG text) REWARD SONG |<|
+  BESTOW text + "!";
+|>|
+```
+
+```mythos
+SUMMON "tools.text";
+
+OLYMPUS |<|
+  ECHO(tools.text.shout("Hail"));       ?? Hail!
+|>|
+```
+
+On the page, type `tools/text` as the name of the new file. The example **dice**
+is a game with a library like this. A file in a folder always needs its whole
+name, or [a short name](#a-short-name-with-as): after
+`SUMMON "tools.text" AS t;` you write `t.shout("Hail")`.
+
 ## The basics
 
 `SUMMON "basics";` brings in the quests that most programs need. The file comes
@@ -638,6 +665,126 @@ OLYMPUS |<|
 | `FIND(numbers, wanted)` | where a number is in a `GOLD` array, or -1 |
 | `SORT(numbers)` | nothing. It puts a `GOLD` array in order |
 | `REPEAT(text, times)` | the same text a number of times |
+
+## The libraries
+
+These come with Mythos too, in a folder named `std`. You can read them in the
+editor under **Library**. A `CHEST` or `QUEST` in there without a comment is only
+for the library itself.
+
+```mythos
+SUMMON "std.string";
+SUMMON "std.list" AS list;
+SUMMON "std.math" AS math;
+
+OLYMPUS |<|
+  SONG names[] = std.string.split("Zeus,Hera,Ares", ",");
+  list.sort(names);
+  ECHO(std.string.join(names, " "));    ?? Ares Hera Zeus
+  ECHO(math.round(math.PI * 100));      ?? 314
+|>|
+```
+
+**`std.string`**, for text
+
+| Quest | Gives back |
+| --- | --- |
+| `upper(text)`, `lower(text)` | the text in capitals, or without them |
+| `trim(text)` | the text without the spaces around it |
+| `find(text, piece)` | where the piece starts, or -1 |
+| `contains`, `starts`, `ends(text, piece)` | whether it is in there, at the start or at the end |
+| `replace(text, old, new)` | the text with every `old` changed |
+| `part(text, start, size)` | a piece of the text |
+| `repeat(text, times)` | the same text a number of times |
+| `split(text, separator)`, `join(pieces, separator)` | an array of pieces, and back |
+| `characters(text)` | an array with every character |
+| `code(text)`, `letter(code)` | the Unicode number of a character, and back |
+
+**`std.list`**, for arrays of any type
+
+| Quest | What it does |
+| --- | --- |
+| `sort(list)`, `reverse(list)` | changes the order of the array itself |
+| `sortBy(list, isFirst)` | sorts with your own quest, which says if `a` comes before `b` |
+| `swap(list, a, b)` | changes the places of two items |
+| `copy(from, to)` | copies items into another array |
+| `find(list, item)`, `contains(list, item)` | the place of an item or -1, and whether it is there |
+| `add(list, item)`, `without(list, place)`, `part(list, start, size)` | gives a new array |
+| `change(list, how)` | a new array, with what `how` gives for every item |
+| `keep(list, wanted)` | a new array, with the items that `wanted` is `BLESSED` for |
+
+**`std.math`**, for numbers: `PI`, `E`, `root`, `floor`, `ceiling`, `round`,
+`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `angle(y, x)`, `log`, `log10`,
+`degrees`, `radians`, `divisor(a, b)` and `prime(n)`.
+
+**`std.random`**, for luck: `number(low, high)`, `chance()`, `coin()`,
+`pick(list)` and `shuffle(list)`.
+
+**`std.time`**: `now()`, `today()`, `clock()` in milliseconds, `sleep(milliseconds)`,
+`weekday(date)`, `days(start, end)` and `later(date, days)`. A date is a `SONG`
+like `"2026-12-31"`.
+
+**`std.json`** reads JSON, the text that websites answer with. A path has a dot
+between every name or number:
+
+```mythos
+SUMMON "std.json";
+
+OLYMPUS |<|
+  SONG hero = "{\"name\": \"Ajax\", \"arms\": [\"spear\", \"shield\"]}";
+  ECHO(std.json.get(hero, "name"));       ?? Ajax
+  ECHO(std.json.get(hero, "arms.1"));     ?? shield
+  ECHO(std.json.size(hero, "arms"));      ?? 2
+  ECHO(std.json.has(hero, "ship"));       ?? CURSED
+|>|
+```
+
+`std.json.quote(text)` makes a text ready to put in JSON.
+
+**`std.files`** reads and writes text files:
+
+```mythos
+SUMMON "std.files";
+
+OLYMPUS |<|
+  std.files.write("heroes.txt", "Ajax\n");
+  std.files.append("heroes.txt", "Circe\n");
+  HERMES (SONG name IN std.files.lines("heroes.txt")) |<|
+    ECHO("Hail " + name);
+  |>|
+  ECHO(std.files.exists("monsters.txt"));
+|>|
+```
+
+There are also `read(path)` for the whole text, `remove(path)`, and
+`list(folder)` with the names in a folder, `""` for the one you are in.
+
+**`std.http`** asks something of a website, with `get(address)`,
+`post(address, text)`, `status(address)` and `encode(text)`. It works with the
+`myth` command, and is turned off on the page:
+
+```
+SUMMON "std.http";
+
+OLYMPUS |<|
+  ECHO(std.http.get("https://example.com"));
+|>|
+```
+
+**`std.os`** has `name()`, `folder()`, `variable(name)` and `stop(why)`, which
+ends the program with a message.
+
+### What a program can reach
+
+A program can be someone else's, so it can't do everything.
+
+- **With the `myth` command** it can only use files in the folder that you run it
+  from, and in the folders in there. Names that start with a dot are off limits,
+  because files like `.env` often have secrets. So are the settings of your
+  computer, `std.os.variable`. If you trust the program, add `--trust`:
+  `myth hello.myth --run --trust`.
+- **On the page** its files are kept in your browser, and never written on the
+  server. It can't use the internet or any setting.
 
 ## Safety nets
 

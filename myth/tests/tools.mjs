@@ -27,9 +27,15 @@ export function olympus(body, summon) {
   return `${summon ? `SUMMON "${summon}"; ` : ''}OLYMPUS |<|\n${body}\n|>|\n`;
 }
 
+// computer.test.mjs has the real ones
+function onlyWhatATestNeeds(name, values) {
+  if (name === 'std.files.read') return values[0].replaceAll('|', '\n');
+  throw new Error(`${name} doesn't work here`);
+}
+
 /** Runs a program and gives what it shows and what went wrong. `way` is for
  * compile. MYTH_WAY changes it for all of them, see stress.test.mjs. */
-export function play(source, inputs = [], { files, way = process.env.MYTH_WAY } = {}) {
+export function play(source, inputs = [], { files, call = onlyWhatATestNeeds, way = process.env.MYTH_WAY } = {}) {
   const { errors, wasm } = compile(source, 'main', files, undefined, way);
   equal(errors, []);
   const answers = [...inputs];
@@ -41,11 +47,7 @@ export function play(source, inputs = [], { files, way = process.env.MYTH_WAY } 
         if (!answers.length) throw new Error('input needed');
         return answers.shift();
       },
-      call: (name, values) => {
-        // Only what a test needs. computer.test.mjs has the real ones
-        if (name === 'std.files.read') return values[0].replaceAll('|', '\n');
-        throw new Error(`${name} doesn't work here`);
-      }
+      call
     });
   } catch ({ message, line = 0, file = 0 }) {
     Object.assign(found, { error: message, line, file });

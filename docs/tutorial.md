@@ -195,10 +195,61 @@ the suggestions. The editor then writes the `SUMMON` for you.
 **Run** works from both files. `party.myth` has no `OLYMPUS`, so then the
 program that summons it starts.
 
+## 10. Use the libraries
+
+Mythos also comes with a folder of libraries named `std`: for text, dates, files
+and more. You call what is in them by the whole name.
+
+```mythos
+SUMMON "std.string";
+SUMMON "std.random";
+
+OLYMPUS |<|
+  SONG gods[] = {"Zeus", "Hera", "Hades"};
+  ECHO("Today you should thank " + std.string.upper(std.random.pick(gods)));
+|>|
+```
+
+Type `std.` in the editor to see them all.
+
+A folder of your own works the same. Press **+**, name the file `tools/cheer`, and
+put a quest in it:
+
+```mythos
+?? tools/cheer.myth
+QUEST cheer(SONG name) REWARD SONG |<|
+  BESTOW "Go " + name + "!";
+|>|
+```
+
+Now every file of your project can call it:
+
+```mythos
+SUMMON "tools.cheer";
+
+OLYMPUS |<|
+  ECHO(tools.cheer.cheer("Atalanta"));
+|>|
+```
+
+## 11. Run it on your own computer
+
+**File > Download** saves your file. With
+[Mythos on your computer](https://github.com/Kiel-Hyre/automata-mythos#on-your-computer)
+you can run it in a terminal, without the page:
+
+```
+myth main.myth --run
+```
+
+There, `std.files` uses real files, and `std.http` can reach the internet.
+
 ## Where to go next
 
 - Open **odyssey** from the Examples menu. It is a small game in three files
   that uses every part of Mythos, with comments.
+- Open **dice**, a game with a library of its own in `tools/dice.myth`, and
+  **notes**, which keeps your list in a file.
 - Open **calculator** to see how a variable, a `CHEST` and a quest can hold
   another quest.
 - Look things up in the [language guide](language.md).

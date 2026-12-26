@@ -7,16 +7,23 @@ of the results moves them to the bottom of the page and back.
 ## Files
 
 - **+** in the list of files makes a new one. Other files use it with `SUMMON`
-  and its name. The pencil renames a file and the bin deletes it. Library files come with Mythos, and can only be read.
+  and its name. The pencil
+  renames a file and the bin deletes it. **Library** files come with Mythos, and
+  can only be read.
 - A file with a triangle in front of it has an `OLYMPUS`, so it can run.
+- Type a `/` in the name to put a file in a folder. `tools/dice` is
+  `SUMMON "tools.dice";` in other files.
+- **Saved by programs** has the files that programs made with `std.files`. Click
+  one to read, download or delete it.
 - Closing a tab doesn't delete the file. Click it in the list to open it again.
 - **File > Open** adds `.myth` files from your computer, and **Download** saves
-  the file you are looking at.
+  the file you are looking at. You can also open `.txt`, `.csv` and `.json` files,
+  which programs can then read with `std.files`.
 - **Examples** adds a finished program, with the files it needs.
 
-Everything is kept in your browser, also when you close the page. It isn't sent
-to anyone else and doesn't follow you to another computer, so download what you
-want to keep.
+Everything is kept in your browser, also when you close the page. The server gets
+it to compile and run it, and forgets it after that. It doesn't follow you to
+another computer, so download what you want to keep.
 
 ## While you type
 
@@ -43,18 +50,22 @@ The blue lines in the terminal are the calls that the page makes:
 
 | Call | What it does |
 | --- | --- |
-| `POST /api/lexxer/compile/` | sends your text to the server, which compiles it |
-| `WebAssembly.instantiate(wasm, { mythos })` | loads the compiled program in your browser |
-| `exports.main()` | starts your `OLYMPUS` |
+| `POST /api/lexxer/compile/` | **Compile**: sends your text to the server, which compiles it |
+| `POST /api/lexxer/run/` | **Run**: the same, and then it runs the program |
+| `node --permission myth/locked.mjs` | what the server starts for that: a process that can't reach anything |
 
-If you have Mythos itself on your computer, a command can compile a file too:
+With Mythos on your own computer, one command does the same:
 
 ```
-python manage.py myth examples/hello.myth
+myth examples/hello.myth --run
 ```
 
 When a program asks for something with `OFFER`, type your answer below its
 output and press Enter. **Stop** ends a program that is still running.
+
+A program on the page can be busy for 10 seconds, without the time that it waits
+for you. It can show 10,000 lines, and have 50 files with 1,000,000 bytes in
+them. On your own computer there are no such limits.
 
 The other tabs show the **Problems** in this file and in what it summons, the
 **Tokens** that the compiler found, and the **WebAssembly** that it made.
