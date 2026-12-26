@@ -1,4 +1,7 @@
 ?? Work with text. A place in a text counts from 0, like text[0].
+??
+?? A QUEST here that ends in ; has no Mythos in it. It is a few instructions of
+?? WebAssembly, from myth/src/runtime.txt, that the compiler adds to your program.
 
 SUMMON "basics";
 SUMMON "std.os" AS os;

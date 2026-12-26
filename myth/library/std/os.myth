@@ -1,4 +1,8 @@
 ?? The computer that the program runs on.
+??
+?? A QUEST that ends in ; has no Mythos in it. While your program runs, Node.js
+?? does that work, in myth/runner/computer.mjs. Only stop is WebAssembly, from
+?? myth/src/runtime.txt.
 
 ?? "windows", "macos" or "linux".
 QUEST name() REWARD SONG;

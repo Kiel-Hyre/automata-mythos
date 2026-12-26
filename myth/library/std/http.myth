@@ -1,6 +1,9 @@
 ?? Ask something of other computers, at an address like "https://example.com".
 ?? The program waits for the answer. When none comes, or the answer is an error
 ?? such as 404, the program stops. Look at status first if that can happen.
+??
+?? A QUEST here that ends in ; has no Mythos in it. While your program runs,
+?? Node.js does that work, in myth/runner/computer.mjs.
 
 SUMMON "basics";
 SUMMON "std.string" AS string;

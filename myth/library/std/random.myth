@@ -1,4 +1,8 @@
 ?? Luck. These give something else every time.
+??
+?? A QUEST here that ends in ; has no Mythos in it. While your program runs,
+?? Node.js does that work, in myth/runner/mythos.mjs. A program by itself always
+?? does the same, so it can't make luck.
 
 SUMMON "basics";
 

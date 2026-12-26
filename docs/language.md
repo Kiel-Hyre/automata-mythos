@@ -774,6 +774,28 @@ OLYMPUS |<|
 **`std.os`** has `name()`, `folder()`, `variable(name)` and `stop(why)`, which
 ends the program with a message.
 
+### A QUEST without a block
+
+When you read a library, you see two kinds of quests. Most have a block, and that
+is all there is to them: plain Mythos, like you could write. A few end in `;`:
+
+```
+QUEST folder() REWARD SONG;
+```
+
+Mythos can't look at your computer by itself, so somebody else has to do this one.
+The line only says what it needs and what it gives back.
+
+| Quest | Who does it, while your program runs |
+| --- | --- |
+| `std.files.read`, `std.os.folder`, `std.time.now`, `std.http.get` and the others that need the computer | Node.js, in `myth/runner/computer.mjs` |
+| `std.random.number`, `std.random.chance` | Node.js, in `myth/runner/mythos.mjs` |
+| `std.math.root`, `floor`, `ceiling`, `round`, `std.string.code`, `encode`, `std.os.stop` | instructions of WebAssembly, that the compiler puts in your program |
+
+So the compiler, which is written in Rust, does none of them. It only writes down
+in the program: call `std.os.folder` here. The top of every library says where its
+own ones are. In a file of yours, every quest needs a block.
+
 ### What a program can reach
 
 A program can be someone else's, so it can't do everything.

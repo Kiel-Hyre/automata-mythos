@@ -1,4 +1,7 @@
 ?? Dates, and waiting. A date is a SONG like "2026-12-31".
+??
+?? A QUEST here that ends in ; has no Mythos in it. While your program runs,
+?? Node.js does that work, in myth/runner/computer.mjs. It knows what time it is.
 
 SUMMON "basics";
 SUMMON "std.os" AS os;

@@ -1,5 +1,8 @@
 ?? More than + - * / % and ^ can do. Angles are in radians, where a full circle
 ?? is 2 * PI. LEAST, GREATEST and ABSOLUTE are in basics.
+??
+?? A QUEST here that ends in ; has no Mythos in it. It is a few instructions of
+?? WebAssembly, from myth/src/runtime.txt, that the compiler adds to your program.
 
 SUMMON "std.os" AS os;
 SUMMON "basics";

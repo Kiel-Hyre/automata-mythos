@@ -4,6 +4,10 @@
 ??
 ?? A program can only use that folder and what is in it, and no names that start
 ?? with a dot. To allow all of your files: myth hello.myth --run --trust
+??
+?? A QUEST here that ends in ; has no Mythos in it. While your program runs,
+?? Node.js does that work, in myth/runner/computer.mjs. On the web page that is
+?? myth/page.mjs, and there the files are only in memory.
 
 SUMMON "basics";
 SUMMON "std.string" AS string;
