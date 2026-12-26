@@ -11,10 +11,13 @@ from .check import constant_number
 from .datatypes import (
     FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, ArrayType, ChestType
 )
-from .runtime import DATA_START, FAILURES, SCRATCH_END, load_runtime
+from .runtime import COLLECT_EVERY, DATA_START, FAILURES, ROOTS_SIZE, SCRATCH_END, load_runtime
 from .wasm import Function, Module
 
 ARITHMETIC = {'+': 'add', '-': 'sub', '*': 'mul', '/': 'div', '%': 'mod', '^': 'pow'}
+# These hand out memory, and so do the makers of CHESTs and arrays
+ALLOCATING = {'$offer', '$song_join', '$song_at', '$song_character', '$gold_to_song',
+    '$silver_to_song', '$new_array', '$new_block'}
 COMPARE = {'==': 'eq', '!=': 'ne', '<': 'lt', '>': 'gt', '<=': 'le', '>=': 'ge'}
 
 
@@ -50,14 +53,98 @@ class CodeGenerator:
             self.file = self.files[0]
             self.block(self.program.body)
 
-        module.functions = runtime + list(self.makers.values()) + quests + [main]
+        own = list(self.makers.values()) + quests + [main]
+        has_frames = self.add_frames(own)
+        roots = -(-self.data_end // 8) * 8
+        module.start = roots + (ROOTS_SIZE if has_frames else 0)
+        module.functions = runtime + [self.mark_globals()] + own
         module.globals += [
-            ('$heap', 'i32', -(-self.data_end // 8) * 8),
+            ('$roots_start', 'i32', roots),
+            ('$roots', 'i32', roots),
+            ('$heap_start', 'i32', module.start),
+            ('$heap', 'i32', module.start),
+            ('$free', 'i32', 0),
+            ('$limit', 'i32', 0),
+            ('$budget', 'i32', COLLECT_EVERY),
+            ('$queue', 'i32', 0),
             ('$cursor', 'i32', SCRATCH_END),
             ('$stopped', 'i32', 0),
             ('$scale', 'f64', 1.0)]
         module.exports = [('main', '$main'), ('alloc', '$alloc')]
+        module.leave_out_unused()
         return module
+
+    # Working with the collector, see $collect in runtime.py
+
+    def root(self, name):
+        """Tell the collector about the address in a local, from here on."""
+        slots = self.function.slots
+        self.emit('root', slots.setdefault(name, len(slots)), name)
+
+    def keep(self, *later):
+        """The address on the stack is still needed after these parts have run.
+        If they run a QUEST the collector has to know, because it can't see the
+        stack."""
+        if any(calls_quest(part) for part in later):
+            temporary = self.take_temporary('i32')
+            self.function.held.append(temporary)  # until the statement is done
+            self.emit('local.tee', temporary[0])
+            self.root(temporary[0])
+
+    def add_safe_point(self, start):
+        """Let the collector run at ``start`` if the code after it uses memory.
+        Nothing may be on the stack there."""
+        body = self.function.body
+        if any(op == 'call' and (args[0] in ALLOCATING or args[0].startswith(('$chest_', '$array_')))
+                for op, *args in body[start:]):
+            body.insert(start, ('safe point',))
+
+    def add_frames(self, functions):
+        """Write out ``root`` and ``safe point``, which aren't real instructions.
+
+        Only a function that can be busy while the collector runs has to tell
+        what it uses. Returns whether there are any.
+        """
+        collecting = {f.name for f in functions if ('safe point',) in f.body}
+        size = None
+        while size != len(collecting):
+            size = len(collecting)
+            collecting |= {f.name for f in functions
+                if any(i[0] == 'call' and i[1] in collecting for i in f.body)}
+        has_frames = False
+        for function in functions:
+            framed = bool(function.slots) and function.name in collecting
+            has_frames |= framed
+            leave = [('local.get', '$frame'), ('global.set', '$roots')] if framed else []
+            body = []
+            if framed:
+                function.locals.append(('$frame', 'i32'))
+                body += [('i32.const', 4 * len(function.slots)), ('call', '$enter'),
+                    ('local.set', '$frame')]
+                for slot in range(len(function.slots)):
+                    body += [('local.get', '$frame'), ('i32.const', 0), ('i32.store', 4 * slot)]
+            for op, *args in function.body:
+                if op == 'root':
+                    if framed:
+                        slot, name = args
+                        body += [('local.get', '$frame'), ('local.get', name), ('i32.store', 4 * slot)]
+                elif op == 'safe point':
+                    body += [('global.get', '$budget'), ('i32.const', 0), ('i32.lt_s',),
+                        ('if', self.label('collect')), ('call', '$collect'), ('end',)]
+                else:
+                    if op == 'return':
+                        body += leave
+                    body.append((op, *args))
+            function.body = body if body and body[-1] == ('unreachable',) else body + leave
+        return has_frames
+
+    def mark_globals(self):
+        with self.building(Function('$mark_globals')) as function:
+            for var in self.program.globals:
+                if var.symbol.type.is_address:
+                    self.emit('global.get', self.names[var.symbol])
+                    self.emit('call', '$mark')
+        return function
 
     # Helpers
 
@@ -73,7 +160,9 @@ class CodeGenerator:
         """Send ``emit`` to another function for a while."""
         outer = self.function, self.exits, self.file
         self.function, self.exits, self.file = function, [], file or self.file
-        self.function.free = []  # temporary locals that can be used again
+        function.free = []  # temporary locals that can be used again
+        function.held = []  # and those that can't yet, see keep
+        function.slots = {}  # local -> its place in the frame
         yield function
         self.function, self.exits, self.file = outer
 
@@ -82,16 +171,18 @@ class CodeGenerator:
         self.function.locals.append((name, wasm))
         return name
 
-    @contextmanager
-    def temporary(self, wasm):
+    def take_temporary(self, wasm):
         free = self.function.free
         found = next((t for t in free if t[1] == wasm), None)
         if found:
             free.remove(found)
-        else:
-            found = self.local('temp', wasm), wasm
+        return found or (self.local('temp', wasm), wasm)
+
+    @contextmanager
+    def temporary(self, wasm):
+        found = self.take_temporary(wasm)
         yield found[0]
-        free.append(found)
+        self.function.free.append(found)
 
     def position(self, node):
         # The file goes in the upper bits, see mythos.mjs
@@ -119,7 +210,12 @@ class CodeGenerator:
         reward = quest.info.reward
         function = Function(f'$quest_{quest.name}', params, reward.wasm)
         with self.building(function, quest.file):
+            for param, (name, _) in zip(quest.params, params):
+                if param.symbol.type.is_address:
+                    self.root(name)
+            start = len(function.body)
             self.block(quest.body)
+            self.add_safe_point(start)
             if reward is not NOTHING:
                 self.emit('unreachable')  # the checker made sure of this
         return function
@@ -140,6 +236,13 @@ class CodeGenerator:
                 self.emit('i32.const', type.byte_size)
                 self.emit('call', '$new_block')
                 self.emit('local.set', chest)
+                if type.address_count:
+                    self.emit('local.get', chest)
+                    self.emit('i32.const', type.address_count)
+                    self.emit('i32.store')
+                    self.emit('local.get', chest)
+                    self.emit('call', '$has_addresses')
+                self.root(chest)
                 for field in type.fields.values():
                     self.emit('local.get', chest)
                     self.first_value(field.var, field.type)
@@ -164,6 +267,10 @@ class CodeGenerator:
                 self.emit('local.get', '$col')
                 self.emit('call', '$new_array')
                 self.emit('local.set', array)
+                if type.item.is_address:
+                    self.emit('local.get', array)
+                    self.emit('call', '$has_addresses')
+                self.root(array)
                 if depth > 1 or isinstance(base, ChestType):
                     with self.each_item(array, type.item):
                         if depth > 1:
@@ -223,6 +330,8 @@ class CodeGenerator:
         """Store a literal's values in the array on the stack, and leave it there."""
         with self.temporary('i32') as array:
             self.emit('local.set', array)
+            if calls_quest(literal):
+                self.root(array)
             for i, item in enumerate(literal.items):
                 self.emit('local.get', array)
                 self.emit('i64.const', i)
@@ -247,13 +356,20 @@ class CodeGenerator:
         self.set(symbol)
 
     def set(self, symbol):
-        self.emit('global.set' if symbol.is_global else 'local.set', self.names[symbol])
+        name = self.names[symbol]
+        self.emit('global.set' if symbol.is_global else 'local.set', name)
+        if symbol.type.is_address and not symbol.is_global:
+            self.root(name)
 
     # Statements
 
     def block(self, statements):
+        function = self.function
         for statement in statements:
+            count = len(function.held)
             getattr(self, 'emit_' + type(statement).__name__)(statement)
+            function.free += function.held[count:]
+            del function.held[count:]
 
     def emit_Declare(self, node):
         for var in node.vars:
@@ -265,33 +381,36 @@ class CodeGenerator:
             self.emit('drop')
 
     @contextmanager
-    def store(self, target):
-        """Store what the body pushes into a variable, field or array item."""
+    def store(self, target, *later):
+        """Store what the body pushes into a variable, field or array item.
+        ``later`` is what runs before it is stored."""
         if isinstance(target, n.Name):
             yield
             self.set(target.symbol)
         else:
-            offset = self.address(target)
+            offset = self.address(target, *later)
             yield
             self.emit(target.type.wasm + '.store', offset)
 
     def emit_Assign(self, node):
         target, type = node.target, node.target.type
         if not node.op:
-            with self.store(target):
+            with self.store(target, node.value):
                 self.expr(node.value)
         elif isinstance(target, n.Name):
-            self.expr(target)
+            self.operand(target, node.value)
             self.expr(node.value)
             self.operate(node, node.op, type)
             self.set(target.symbol)
         else:
             # Work the address out only once: a[next()] += 1; calls next() once.
-            offset = self.address(target)
+            offset = self.address(target, node.value)
             with self.temporary('i32') as address:
                 self.emit('local.tee', address)
                 self.emit('local.get', address)
                 self.emit(type.wasm + '.load', offset)
+                if type.is_address:
+                    self.keep(node.value)
                 self.expr(node.value)
                 self.operate(node, node.op, type)
                 self.emit(type.wasm + '.store', offset)
@@ -306,20 +425,9 @@ class CodeGenerator:
     def emit_Echo(self, node):
         if node.value is None:
             self.emit('i32.const', 0)
-            self.emit('call', '$echo')
-            return
-        if calls_quest(node.value):
+        else:
             self.expr(node.value)
-            self.emit('call', '$echo')
-            return
-        # The text is only needed until it is shown, so its memory can be reused.
-        with self.temporary('i32') as heap:
-            self.emit('global.get', '$heap')
-            self.emit('local.set', heap)
-            self.expr(node.value)
-            self.emit('call', '$echo')
-            self.emit('local.get', heap)
-            self.emit('global.set', '$heap')
+        self.emit('call', '$echo')
 
     def emit_Trial(self, node):
         labels = []
@@ -340,6 +448,8 @@ class CodeGenerator:
         subject = self.local('subject', type.wasm)
         self.expr(node.subject)
         self.emit('local.set', subject)
+        if type.is_address:
+            self.root(subject)
 
         # One nested block per HEAD. Leaving a block lands right after it,
         # which is where the code of that HEAD is.
@@ -366,8 +476,10 @@ class CodeGenerator:
         stop, again, skip = self.label('stop'), self.label('again'), self.label('skip')
         self.emit('block', stop)
         self.emit('loop', again)
+        start = len(self.function.body)
         yield stop, skip
         self.emit('br', again)
+        self.add_safe_point(start)
         self.emit('end')
         self.emit('end')
 
@@ -398,7 +510,7 @@ class CodeGenerator:
         wasm = target.type.wasm
         future, day = self.local('future', wasm), self.local('day', wasm)
 
-        with self.store(target):
+        with self.store(target, node.past):
             self.expr(node.past)
         self.expr(node.future)
         self.emit('local.set', future)
@@ -409,7 +521,7 @@ class CodeGenerator:
         self.emit('local.set', day)
 
         zero = (wasm + '.const', 0.0 if wasm == 'f64' else 0)
-        if node.day and constant_number(node.day) is None:
+        if node.day and not constant_number(node.day):
             self.emit('local.get', day)
             self.emit(*zero)
             self.never_moves(node, wasm)
@@ -460,6 +572,7 @@ class CodeGenerator:
         source = self.local('source', 'i32')
         self.expr(node.source)
         self.emit('local.set', source)
+        self.root(source)
         target = self.loop_name(node.target)
         position = self.local('position', 'i32')
         self.emit('i32.const', 0)
@@ -477,6 +590,8 @@ class CodeGenerator:
                     self.emit('local.get', position)
                     self.emit('call', '$song_character')
                     self.emit('local.set', character)
+                    if calls_quest(target):
+                        self.root(character)
                     with self.store(target):
                         self.emit('local.get', character)
                     self.emit('local.get', character)
@@ -514,6 +629,12 @@ class CodeGenerator:
         """Push the value of an expression."""
         getattr(self, 'expr_' + type(node).__name__)(node)
 
+    def operand(self, node, *later):
+        """Push a value that is needed after ``later`` has run."""
+        self.expr(node)
+        if node.type.is_address:
+            self.keep(*later)
+
     def expr_Num(self, node):
         if node.type is GOLD:
             self.emit('i64.const', int(node.text))
@@ -532,9 +653,11 @@ class CodeGenerator:
     def expr_Name(self, node):
         self.emit('global.get' if node.symbol.is_global else 'local.get', self.names[node.symbol])
 
-    def address(self, node):
+    def address(self, node, *later):
         """Push where a field or array item is, and return the offset to add."""
-        self.expr(node.base)
+        if isinstance(node, n.Index):
+            later = (node.index, *later)
+        self.operand(node.base, *later)
         if isinstance(node, n.Field):
             self.position(node)
             self.emit('call', '$open_chest')
@@ -551,7 +674,7 @@ class CodeGenerator:
 
     def expr_Index(self, node):
         if node.base.type is SONG:
-            self.expr(node.base)
+            self.operand(node.base, node.index)
             self.expr(node.index)
             self.position(node.index)
             self.emit('call', '$song_at')
@@ -559,8 +682,8 @@ class CodeGenerator:
             self.expr_Field(node)
 
     def expr_Call(self, node):
-        for arg in node.args:
-            self.expr(arg)
+        for index, arg in enumerate(node.args):
+            self.operand(arg, *node.args[index + 1:])
         if node.target:
             self.emit('call', f'$quest_{node.name}')
         elif node.name in PRIMITIVES:
@@ -640,7 +763,7 @@ class CodeGenerator:
         elif node.type is SILVER:
             self.expr(node.operand)
             self.emit('f64.neg')
-        elif isinstance(node.operand, n.Num):
+        elif isinstance(node.operand, n.Num) and int(node.operand.text) > 0:
             self.emit('i64.const', -int(node.operand.text))
         else:
             self.emit('i64.const', 0)
@@ -648,7 +771,7 @@ class CodeGenerator:
             self.operate(node, '-', GOLD)
 
     def expr_Binary(self, node):
-        self.expr(node.left)
+        self.operand(node.left, node.right)
         if node.op in ('AND', 'OR'):
             # The right side only runs when the left side didn't decide it.
             self.emit('if', self.label(node.op.lower()), 'i32')
@@ -697,10 +820,5 @@ class CodeGenerator:
 
 
 def calls_quest(node):
-    """True when an expression runs a QUEST from the program itself."""
-    if isinstance(node, n.Call) and node.target:
-        return True
-    parts = [getattr(node, name, None) for name in
-        ('left', 'right', 'operand', 'value', 'base', 'index')]
-    return any(calls_quest(part) for part in parts + getattr(node, 'args', [])
-        if isinstance(part, n.Expr))
+    """True when this runs a QUEST from the program itself."""
+    return any(isinstance(part, n.Call) and part.target for part in n.walk(node))

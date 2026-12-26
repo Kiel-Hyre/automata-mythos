@@ -134,16 +134,14 @@ class Checker:
         return self.ERROR_LIST
 
     def declare_fields(self, chest):
-        type, offset = self.chests[chest.name], 0
+        type = self.chests[chest.name]
         for var in chest.fields:
             field_type = self.var_type(var)
             if var.name in type.fields:
                 self.error(var, f"{chest.name} already has a field named {var.name!r}")
                 continue
-            offset = -(-offset // field_type.size) * field_type.size
-            type.fields[var.name] = FieldInfo(var, field_type, offset)
-            offset += field_type.size
-        type.byte_size = offset
+            type.fields[var.name] = FieldInfo(var, field_type)
+        type.place_fields()
 
     def check_endless_chests(self):
         """A CHEST that builds itself inside itself would never finish."""

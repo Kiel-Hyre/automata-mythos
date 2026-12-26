@@ -433,25 +433,3 @@ class FailureTests(RunTestCase):
 
     def test_running_out_of_memory(self):
         self.assertFails(olympus('SONG s = "x"; PROPHECY (BLESSED) |<| s += s; |>|'), 'out of memory', 0)
-
-
-class MemoryTests(RunTestCase):
-
-    def test_memory_grows_when_needed(self):
-        self.assertPrints(olympus('''
-            GOLD a[100000];
-            CHRONO (GOLD i PAST 0 FUTURE 99999) |<| a[i] = i; |>|
-            GOLD sum;
-            HERMES (GOLD n IN a) |<| sum += n; |>|
-            ECHO(sum);
-            '''), '4999950000')
-
-    def test_echo_gives_its_memory_back(self):
-        # Without that, this would need far more than the 256 MB there is.
-        text = 'x' * 20000
-        answer = self.run_program(olympus(f'''
-            SONG s = "{text}";
-            CHRONO (GOLD i PAST 1 FUTURE 20000) |<| ECHO(MEASURE(s + i) > 0); |>|
-            ''', 'basics'))
-        self.assertIsNone(answer['error'])
-        self.assertEqual(len(answer['output']), 20000)

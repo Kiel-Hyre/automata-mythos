@@ -44,7 +44,7 @@ class SummonTests(RunTestCase):
         result = compile_source(olympus('ECHO(START);', 'heroes'), 'quest', FILES)
         self.assertEqual([(step.name, step.success) for step in result.steps], [
             ('Lexer', True), ('Summoner', True), ('Parser', True), ('Checker', True),
-            ('Code generator', True)])
+            ('Optimizer', True), ('Code generator', True)])
         self.assertEqual(result.steps[1].detail, 'brought in weapons.myth, heroes.myth')
         self.assertEqual(result.files, ['quest', 'weapons', 'heroes'])
 

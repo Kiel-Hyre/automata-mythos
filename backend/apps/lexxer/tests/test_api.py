@@ -36,7 +36,7 @@ class ApiTests(SimpleTestCase):
         size = len(base64.b64decode(self.execute(olympus(''))['data']['wasm']))
         self.assertEqual(steps(olympus('')), [
             ('Lexer', '3 tokens', True), ('Parser', 'syntax tree with 1 node', True),
-            ('Checker', 'names and types fit', True),
+            ('Checker', 'names and types fit', True), ('Optimizer', 'nothing to improve', True),
             ('Code generator', f'{size:,} bytes of WebAssembly', True)])
         self.assertEqual(steps(olympus('ECHO(x + y);'))[2:], [('Checker', '2 errors', False)])
         self.assertEqual(steps(olympus('GOLD = 1;'))[1:], [('Parser', '1 error', False)])

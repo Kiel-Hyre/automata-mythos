@@ -1,6 +1,9 @@
 // Runs a compiled Mythos program. A module can only do sums and use its own
 // memory, so everything that reaches the outside world is passed in from here.
 
+const TOO_DEEP =
+  "Too many QUESTs are waiting for each other. Does one call itself forever?";
+
 const FAILURES = {
   1: () => "Can't divide by zero",
   2: value => `There is no item ${value} here. Counting starts at 0`,
@@ -16,7 +19,8 @@ const FAILURES = {
   12: () =>
     "This answer is too big for GOLD, which ends at 9223372036854775807",
   13: () => "This answer is too big for SILVER",
-  14: () => "This has no answer, like a root of a number below zero"
+  14: () => "This has no answer, like a root of a number below zero",
+  15: () => TOO_DEEP
 };
 
 /**
@@ -86,9 +90,7 @@ export async function runMythos(wasm, { echo, offer }) {
   } catch (error) {
     // Each browser has its own error for a full call stack.
     if (error instanceof RangeError || error.name === "InternalError") {
-      throw new MythosError(
-        "Too many QUESTs are waiting for each other. Does one call itself forever?"
-      );
+      throw new MythosError(TOO_DEEP);
     }
     throw error;
   }

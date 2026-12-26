@@ -11,6 +11,11 @@ class Type:
         self.wasm = wasm
 
     @property
+    def is_address(self):
+        """Is a value of this type the address of a block of memory?"""
+        return self is SONG or isinstance(self, (ArrayType, ChestType))
+
+    @property
     def size(self):
         """Bytes one value takes inside an array or a CHEST."""
         return 4 if self.wasm == 'i32' else 8
@@ -46,14 +51,26 @@ class ChestType(Type):
     def __init__(self, name):
         super().__init__(name)
         self.fields = {}  # name -> FieldInfo, filled in by the checker
+        # Filled in by place_fields, see runtime.py for what it looks like
         self.byte_size = 0
+        self.address_count = 0
+
+    def place_fields(self):
+        """Give each field its place. Addresses go first, because then the
+        collector only needs to know how many there are."""
+        self.address_count = sum(f.type.is_address for f in self.fields.values())
+        offset = 8 if self.address_count else 0
+        for field in sorted(self.fields.values(), key=lambda f: not f.type.is_address):
+            field.offset = -(-offset // field.type.size) * field.type.size
+            offset = field.offset + field.type.size
+        self.byte_size = offset
 
 
 class FieldInfo:
-    def __init__(self, var, type, offset):
+    def __init__(self, var, type):
         self.var = var
         self.type = type
-        self.offset = offset
+        self.offset = 0
         self.constant = var.constant
 
 

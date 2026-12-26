@@ -1,7 +1,8 @@
 """
 The whole compiler: source text in, WebAssembly out.
 
-    text -> lex -> tokens -> syn -> tree -> check -> typed tree -> codegen -> module
+    text -> lex -> tokens -> syn -> tree -> check -> typed tree
+      -> optimize -> smaller tree -> codegen -> module
 
 When a program has a SUMMON, the files it asks for go through the same steps
 and become part of the tree before it is checked.
@@ -23,6 +24,7 @@ from .lex import MythLexer
 from .library import LIBRARY
 from .lint import Linter
 from .nodes import walk
+from .optimize import optimize
 from .syn import MythSyntax, file_name
 
 
@@ -202,6 +204,9 @@ def check(source, name, files, runs):
 
 def compile_source(source, name='main', files=None):
     tree, result = check(source, name, files or {}, runs=True)
+    if not result.errors:
+        with result.step('Optimizer') as step:
+            step.detail = optimize(tree)
     if not result.errors:
         with result.step('Code generator') as step:
             module = CodeGenerator(tree, result.files).generate()

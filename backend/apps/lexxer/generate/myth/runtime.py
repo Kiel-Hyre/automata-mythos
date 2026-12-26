@@ -6,18 +6,23 @@ line, and read by ``load_runtime``.
 
 How values are kept in memory:
   SONG   [byte length: i32] [UTF-8 bytes]
-  array  [item count: i32] [4 unused bytes] [items]
-  CHEST  the fields, one after another
+  array  [item count: i32] [4 bytes for the collector] [items]
+  CHEST  the fields, one after another. When some of them are addresses it
+         starts like an array of those: [how many: i32] [4 bytes] [addresses]
 A value of these types is the address of that block. Address 0 holds a zero,
 so it reads as an empty SONG and as an empty array. For a CHEST it means NONE.
 
-Memory is handed out from $heap upwards and is not given back while the
-program runs, except for the temporary text made by ECHO.
+The 8 bytes in front of a block belong to the collector, see $collect. First
+in memory come the texts of the program, then the roots, then the blocks.
 """
 from .wasm import Function
 
 SCRATCH_END = 96  # numbers are written backwards from here, down to 16
 DATA_START = 96
+RUNS = 8  # the address of the first free run of memory is kept here
+MEMORY_SIZE = 1 << 28  # 256 MB
+ROOTS_SIZE = 1 << 20  # room for the addresses that waiting QUESTs still use
+COLLECT_EVERY = 1 << 20  # bytes to hand out before looking for unused ones
 
 # Reasons for calling $fail. mythos.mjs has the message for each one.
 FAILURES = {
@@ -35,6 +40,7 @@ FAILURES = {
     'GOLD_OVERFLOW': 12,
     'SILVER_OVERFLOW': 13,
     'NO_ANSWER': 14,
+    'TOO_DEEP': 15,
 }
 
 IMPORTS = '''
@@ -45,23 +51,98 @@ fail (param $code i32) (param $line i32) (param $col i32) (param $song i32)
 '''
 
 SOURCE = '''
-func $alloc (param $size i32) (result i32) (local $start i32) (local $end i32)
-  global.get $heap
-  local.set $start
+;; Gives out $size bytes. Uses up the free run that it is in, then the next
+;; one, and when there are none left the end of the memory.
+func $alloc (param $size i32) (result i32) (local $at i32)
   local.get $size
-  i32.const 268435456
+  i32.const MEMORY_SIZE
   i32.gt_u
   if $huge
     call $no_memory
   end
-  local.get $start
+  ;; 8 bytes more for the collector, rounded up to a multiple of 8
   local.get $size
-  i32.add
-  i32.const 7
+  i32.const 15
   i32.add
   i32.const -8
   i32.and
-  local.tee $end
+  local.set $size
+  global.get $budget
+  local.get $size
+  i32.sub
+  global.set $budget
+  loop $next
+    local.get $size
+    global.get $limit
+    global.get $free
+    i32.sub
+    i32.le_u
+    if $fits
+      global.get $free
+      local.tee $at
+      local.get $size
+      i32.store
+      local.get $at
+      local.get $size
+      i32.add
+      global.set $free
+      local.get $at
+      i32.const 8
+      i32.add
+      return
+    end
+    call $close_run
+    i32.const RUNS
+    i32.load
+    local.tee $at
+    if $another
+      i32.const RUNS
+      local.get $at
+      i32.load offset=4
+      i32.store
+      local.get $at
+      global.set $free
+      local.get $at
+      local.get $at
+      i32.load
+      i32.add
+      global.set $limit
+      br $next
+    end
+  end
+  global.get $heap
+  local.tee $at
+  local.get $size
+  i32.add
+  call $grow
+  local.get $at
+  local.get $size
+  i32.store
+  local.get $at
+  i32.const 8
+  i32.add
+
+;; What is left of the free run waits for the next collection
+func $close_run
+  global.get $free
+  global.get $limit
+  i32.lt_u
+  if $rest
+    global.get $free
+    global.get $limit
+    global.get $free
+    i32.sub
+    i32.store
+  end
+  i32.const 0
+  global.set $free
+  i32.const 0
+  global.set $limit
+
+func $grow (param $end i32)
+  local.get $end
+  global.set $heap
+  local.get $end
   memory.size
   i32.const 65536
   i32.mul
@@ -73,24 +154,12 @@ func $alloc (param $size i32) (result i32) (local $start i32) (local $end i32)
     i32.const 2
     i32.shr_u
     i32.add
-    i32.const 16
-    i32.shr_u
-    i32.const 1
-    i32.add
-    memory.size
-    i32.sub
-    memory.grow
+    call $ask_memory
     i32.const -1
     i32.eq
     if $refused
       local.get $end
-      i32.const 16
-      i32.shr_u
-      i32.const 1
-      i32.add
-      memory.size
-      i32.sub
-      memory.grow
+      call $ask_memory
       i32.const -1
       i32.eq
       if $refused_again
@@ -98,9 +167,261 @@ func $alloc (param $size i32) (result i32) (local $start i32) (local $end i32)
       end
     end
   end
+
+func $ask_memory (param $end i32) (result i32)
   local.get $end
-  global.set $heap
-  local.get $start
+  i32.const 16
+  i32.shr_u
+  i32.const 1
+  i32.add
+  memory.size
+  i32.sub
+  memory.grow
+
+;; The collector gives back every block that nothing can reach any more. It
+;; starts at the roots: the variables outside every QUEST, and the addresses
+;; that each waiting QUEST has put in its frame (see $enter). It only runs at
+;; the start of a QUEST and of each round of a loop. There, everything that is
+;; still needed is in one of those two places.
+;;
+;; In front of each block is its size. Two bits of that, which are always 0
+;; because sizes are a multiple of 8, tell more: 1 is for blocks that were
+;; reached, and 2 for blocks that have addresses in them.
+func $collect (local $at i32) (local $end i32)
+  call $close_run
+  call $mark_globals
+  global.get $roots_start
+  local.set $at
+  block $done
+    loop $next
+      local.get $at
+      global.get $roots
+      i32.ge_u
+      br_if $done
+      local.get $at
+      i32.load
+      call $mark
+      local.get $at
+      i32.const 4
+      i32.add
+      local.set $at
+      br $next
+    end
+  end
+  ;; go through the blocks that still have to be looked into
+  block $all_done
+    loop $next_block
+      global.get $queue
+      local.tee $at
+      i32.eqz
+      br_if $all_done
+      local.get $at
+      i32.load offset=4
+      global.set $queue
+      local.get $at
+      local.get $at
+      i32.load
+      i32.const 4
+      i32.mul
+      i32.add
+      local.set $end
+      block $block_done
+        loop $next_address
+          local.get $at
+          local.get $end
+          i32.ge_u
+          br_if $block_done
+          local.get $at
+          i32.load offset=8
+          call $mark
+          local.get $at
+          i32.const 4
+          i32.add
+          local.set $at
+          br $next_address
+        end
+      end
+      br $next_block
+    end
+  end
+  call $sweep
+  call $next_budget
+  global.set $budget
+
+;; Remember that a block is reached, and put it in the queue when it has
+;; addresses. The queue is a chain through the second number of each block.
+func $mark (param $at i32) (local $size i32)
+  local.get $at
+  global.get $heap_start
+  i32.lt_u
+  if $not_a_block
+    return
+  end
+  local.get $at
+  i32.const 8
+  i32.sub
+  i32.load
+  local.tee $size
+  i32.const 1
+  i32.and
+  if $known
+    return
+  end
+  local.get $at
+  i32.const 8
+  i32.sub
+  local.get $size
+  i32.const 1
+  i32.or
+  i32.store
+  local.get $size
+  i32.const 2
+  i32.and
+  if $has_addresses
+    local.get $at
+    global.get $queue
+    i32.store offset=4
+    local.get $at
+    global.set $queue
+  end
+
+;; Makes free runs of every block that wasn't reached. A run looks like
+;; [size: i32] [address of the next run: i32]. Returns the bytes still in use.
+func $sweep (result i32) (local $at i32) (local $size i32) (local $run i32) (local $last i32) (local $before i32) (local $live i32)
+  i32.const RUNS
+  local.tee $last
+  i32.const 0
+  i32.store
+  global.get $heap_start
+  local.set $at
+  block $done
+    loop $next
+      local.get $at
+      global.get $heap
+      i32.ge_u
+      br_if $done
+      local.get $at
+      i32.load
+      i32.const -8
+      i32.and
+      local.set $size
+      local.get $at
+      i32.load
+      i32.const 1
+      i32.and
+      if $reached
+        local.get $at
+        local.get $at
+        i32.load
+        i32.const 1
+        i32.sub
+        i32.store
+        local.get $live
+        local.get $size
+        i32.add
+        local.set $live
+        i32.const 0
+        local.set $run
+      else
+        ;; the tests write over it here
+        local.get $run
+        if $joins
+          local.get $run
+          local.get $run
+          i32.load
+          local.get $size
+          i32.add
+          i32.store
+        else
+          local.get $at
+          local.tee $run
+          local.get $size
+          i32.store
+          local.get $run
+          i32.const 0
+          i32.store offset=4
+          local.get $last
+          local.tee $before
+          local.get $run
+          i32.store
+          local.get $run
+          i32.const 4
+          i32.add
+          local.set $last
+        end
+      end
+      local.get $at
+      local.get $size
+      i32.add
+      local.set $at
+      br $next
+    end
+  end
+  ;; when the last run goes up to the end, the end can move back
+  local.get $run
+  if $open_end
+    local.get $before
+    i32.const 0
+    i32.store
+    local.get $run
+    global.set $heap
+  end
+  local.get $live
+
+;; Collect again when as much is handed out as there is in use now, so that
+;; the work stays in balance. Sooner when the memory is almost full.
+func $next_budget (param $live i32) (result i32) (local $room i32)
+  i32.const MEMORY_SIZE
+  global.get $heap
+  i32.sub
+  i32.const 1
+  i32.shr_u
+  local.tee $room
+  local.get $live
+  local.get $room
+  local.get $live
+  i32.lt_u
+  select
+  local.tee $live
+  i32.const COLLECT_EVERY
+  local.get $live
+  i32.const COLLECT_EVERY
+  i32.gt_u
+  select
+
+;; A QUEST that uses addresses keeps them in a frame, for the collector
+func $enter (param $size i32) (result i32) (local $frame i32)
+  global.get $roots
+  local.tee $frame
+  local.get $size
+  i32.add
+  global.set $roots
+  global.get $roots
+  global.get $roots_start
+  i32.sub
+  i32.const ROOTS_SIZE
+  i32.gt_u
+  if $too_deep
+    i32.const TOO_DEEP
+    i32.const 0
+    i32.const 0
+    i32.const 0
+    call $fail
+    unreachable
+  end
+  local.get $frame
+
+func $has_addresses (param $at i32)
+  local.get $at
+  i32.const 8
+  i32.sub
+  local.get $at
+  i32.const 8
+  i32.sub
+  i32.load
+  i32.const 2
+  i32.or
+  i32.store
 
 func $no_memory
   i32.const OUT_OF_MEMORY
@@ -1091,7 +1412,7 @@ func $song_to_fate (param $song i32) (param $blessed i32) (param $cursed i32) (p
 
 
 def number(text):
-    text = str({**FAILURES, 'SCRATCH_END': SCRATCH_END}.get(text, text))
+    text = str(FAILURES.get(text, globals().get(text, text)))
     return int(text) if text.lstrip('-').isdigit() else float(text)
 
 

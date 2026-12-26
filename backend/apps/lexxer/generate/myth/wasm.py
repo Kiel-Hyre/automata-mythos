@@ -102,12 +102,27 @@ class Module:
         self.globals = []  # (name, type, first value)
         self.exports = []  # (public name, function name)
         self.data = []  # (address, bytes)
+        self.start = 0  # where the memory that isn't spoken for begins
         self.max_pages = 4096  # 256 MB
 
     def pages(self):
-        """Enough memory for the data, plus one page to start working in."""
-        end = max((address + len(data) for address, data in self.data), default=0)
-        return end // PAGE + 2
+        """Enough memory to begin with, at least one page is free."""
+        return self.start // PAGE + 2
+
+    def leave_out_unused(self):
+        """Only keep the functions and globals that the exports need."""
+        functions = {f.name: f for _, _, f in self.imports}
+        functions.update((f.name, f) for f in self.functions)
+        used, waiting = set(), [name for _, name in self.exports]
+        while waiting:
+            name = waiting.pop()
+            if name not in used:
+                used.add(name)
+                waiting += [i[1] for i in functions[name].body if i[0] == 'call']
+        self.imports = [i for i in self.imports if i[2].name in used]
+        self.functions = [f for f in self.functions if f.name in used]
+        names = {i[1] for f in self.functions for i in f.body if i[0].startswith('global.')}
+        self.globals = [g for g in self.globals if g[0] in names]
 
     # Binary format
 
