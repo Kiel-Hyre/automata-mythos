@@ -15,7 +15,7 @@ from time import monotonic, sleep
 
 from django.conf import settings
 
-MYTH = Path(settings.BASE_DIR, 'myth')
+MYTH = Path(settings.BASE_DIR).parent / 'myth'
 FOLDER = Path(tempfile.gettempdir(), 'mythos-runs')
 # An answer can arrive at another process of the server than the one that runs
 # the program. So it is passed on with a file, in a folder with the name of the run

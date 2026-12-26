@@ -14,7 +14,7 @@ const documents = [path.join(ROOT, 'README.md'),
 
 function checkBlock(given, files) {
   let block = given;
-  // The same choice as in src/guide.js, where these open in the editor
+  // The same choice as in web/src/guide.js, where these open in the editor
   if (!block.includes('OLYMPUS |<|')) {
     if (FILE_NAME.test(block) || /^(QUEST|CHEST)\b/m.test(block)) {
       equal(check(block, 'main', files).errors, [], block);

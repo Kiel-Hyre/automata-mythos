@@ -114,7 +114,7 @@ celerybeat.pid
 
 ### front
 node_modules
-/dist
+/web/dist
 
 # local env files
 .env.local

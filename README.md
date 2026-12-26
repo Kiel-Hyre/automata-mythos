@@ -118,9 +118,11 @@ They are in [examples](examples), and in the **Examples** menu of the web page.
 ## The web page
 
 You need Node.js 22.13 or newer, Python 3.10 or newer, and Yarn 1. The page is
-made with Vue, and Django only passes its calls on to Mythos.
+made with Vue, and Django only passes its calls on to Mythos. Both are in the
+folder [web](web):
 
 ```
+cd web
 python -m venv venv
 venv\Scripts\activate          # Windows
 source venv/bin/activate       # Linux and macOS
@@ -138,6 +140,15 @@ python manage.py runserver
 
 Open <http://localhost:8000>, pick something from the **Examples** menu and
 press **Run**.
+
+## What is where
+
+| Folder | What is in it |
+| --- | --- |
+| [myth](myth) | Mythos itself: the compiler, the libraries and the `myth` command |
+| [web](web) | the web page: Vue in `web/src`, Django in `web/backend` |
+| [examples](examples) | programs to start from |
+| [docs](docs) | the documentation |
 
 ## Documentation
 

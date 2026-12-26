@@ -231,7 +231,7 @@ As an example, this is what a `DOUBLE(x)` expression would take:
 3. `parser.rs`: read `DOUBLE`, `(`, an expression and `)`, and add the node.
 4. `checker.rs`: check the value and give back the type.
 5. `codegen.rs`: write the instructions.
-6. `src/editor/words.mjs`: add it to `WORDS`, for the colors and suggestions.
+6. `web/src/editor/words.mjs`: add it to `WORDS`, for the colors and suggestions.
 7. Run `node build.mjs` in the folder `myth`.
 8. Add tests, use it in `examples/odyssey.myth`, and describe it in
    [language.md](language.md). Tests fail when you forget the example or the

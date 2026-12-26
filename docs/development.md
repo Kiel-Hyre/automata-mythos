@@ -8,9 +8,13 @@ You need [Python](https://www.python.org/) 3.10 or newer,
 for the web page. To change the compiler you also need
 [Rust](https://rustup.rs/), see [below](#build-the-compiler).
 
+Mythos itself, in the folder `myth`, needs nothing to be installed. This is for the
+web page, in the folder `web`:
+
 **Windows**
 
 ```
+cd web
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
@@ -21,6 +25,7 @@ yarn
 **Linux and macOS**
 
 ```
+cd web
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
@@ -33,7 +38,7 @@ folder. Move it to a shorter path, such as `C:\code\automata-mythos`.
 
 ## Run it
 
-To use Mythos, build the page once and let Django serve it:
+In the folder `web`, build the page once and let Django serve it:
 
 ```
 yarn build
@@ -53,13 +58,22 @@ Then open <http://localhost:8080>. It passes requests for `/api` on to Django.
 
 ## Test it
 
+In the folder `myth`, this tests the compiler, the libraries, the command and all
+examples and documents:
+
+```
+npm test
+```
+
+In the folder `web`, these test the suggestions of the editor and the API of the
+page:
+
 ```
 npm test
 python manage.py test
 ```
 
-The first one tests the compiler, the libraries, the command and the suggestions
-of the editor. The second one tests the API of the page. In `myth/tests/`:
+This is what each file in `myth/tests/` is for:
 
 | File | Tests |
 | --- | --- |
@@ -140,13 +154,16 @@ myth/                Mythos itself. It knows nothing of the page
   runner/            runs programs. computer.mjs has what they can do
   locked.mjs         runs one for the page, page.mjs has what it can do
   tests/
-backend/apps/lexxer/ the API. It passes everything on to myth/locked.mjs
-src/
-  editor/            colors, suggestions and parameter help
-  components/        the terminal, the tabs, the list of files
-  views/             the editor page
-  files.js           the project, kept in the browser
+web/                 the page. It uses what is in myth/, docs/ and examples/
+  src/               the page itself, in Vue
+    editor/          colors, suggestions and parameter help
+    components/      the terminal, the tabs, the list of files
+    views/           the editor page
+    files.js         the project, kept in the browser
+  backend/           the server, in Django
+    apps/lexxer/     the API. It passes everything on to myth/locked.mjs
 examples/            shown in the Examples menu, add yours here
+docs/                also shown in the Guide of the page
 ```
 
 ## The API
@@ -221,20 +238,24 @@ Work goes from a feature branch into a release branch, and from there into
 
 ## Deploy
 
-`Procfile` starts it on Heroku and similar hosts. Run `yarn build` first, and
-then `python manage.py collectstatic`, which adds the files of the admin page to
-the build. Set these variables on the host, see `production.env`:
+The host needs the whole repository, because the page uses the folder `myth` too.
+In the folder `web`, run `yarn build` first, and then
+`python manage.py collectstatic`, which adds the files of the admin page to the
+build. `web/Procfile` has the commands that start it, also from the folder `web`.
+Heroku only looks for a `Procfile` at the top of the repository, so there you have
+to tell it where this one is. Set these variables on the host, see
+`web/production.env`:
 
 - `SECRET_KEY`: a long random value that is not in the repository
 - `DEBUG`: `0`
 - `ALLOWED_HOSTS`: the address of the site
 
 The host also needs Node.js 22.13 or newer, because Django starts it for every
-request. The limits for programs are at the end of `backend/settings.py`. Every
+request. The limits for programs are at the end of `web/backend/settings.py`. Every
 visitor can make the server work for up to 10 seconds at a time, so put a limit on
 the number of requests in front of it, in nginx or at your host.
 
 ## Why webpack is pinned
 
-`resolutions` in `package.json` keeps webpack at 5.97. Vue CLI 5 is no longer
+`resolutions` in `web/package.json` keeps webpack at 5.97. Vue CLI 5 is no longer
 updated, and gives dozens of false warnings with much newer versions.

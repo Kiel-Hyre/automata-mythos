@@ -1,11 +1,11 @@
 {
-  "name": "automata-mythos",
+  "name": "mythos-web",
   "version": "1.1.0",
   "private": true,
   "scripts": {
     "serve": "vue-cli-service serve",
     "build": "vue-cli-service build",
-    "test": "node --test \"src/**/*.test.mjs\" \"myth/tests/*.test.mjs\""
+    "test": "node --test \"src/**/*.test.mjs\""
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^5.15.2",
