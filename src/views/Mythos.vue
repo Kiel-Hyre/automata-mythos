@@ -94,8 +94,11 @@
         @show="openFromList"
         @show-saved="shown = $event"
         @rename="askName"
-        @delete="remove"
-        @new="askName(null)"
+        @rename-folder="askFolder"
+        @move="move"
+        @delete="remove([$event])"
+        @delete-folder="remove(filesIn($event), $event)"
+        @new="askName(null, $event)"
       />
       <split-panes
         slot="second"
@@ -185,7 +188,13 @@
               ref="terminal"
               :lines="lines"
               :status="status"
+              :paths="paths"
+              :example="`myth ${pathOf(mainToRun)} --run`"
+              :is-quiet="isTyped"
               @answer="answer"
+              @command="type"
+              @options="print([{ kind: 'note', text: $event.join('   ') }])"
+              @stop="stop"
               @locate="locate"
             />
 
@@ -284,21 +293,23 @@
     <v-dialog v-model="showNaming" width="420">
       <v-card>
         <v-form @submit.prevent="nameFile">
-          <v-card-title>{{ renamed ? "Rename" : "New file" }}</v-card-title>
+          <v-card-title>{{ namingTitle }}</v-card-title>
           <v-card-text>
             <v-text-field
               v-if="showNaming"
               v-model="newName"
               autofocus
               filled
-              label="File name"
-              suffix=".myth"
+              :label="renamedFolder ? 'Name of the folder' : 'File name'"
+              :suffix="renamedFolder ? '' : '.myth'"
               maxlength="100"
               persistent-hint
               :hint="
-                `Use it in other files with SUMMON &quot;${toName(
-                  newName
-                )}&quot;;`
+                renamedFolder
+                  ? 'The SUMMONs of your other files change along'
+                  : `Use it in other files with SUMMON &quot;${toName(
+                      newName
+                    )}&quot;; and put a / in the name for a folder`
               "
               :error-messages="newName ? nameProblem : ''"
             />
@@ -316,7 +327,7 @@
               light
               :disabled="Boolean(nameProblem)"
             >
-              {{ renamed ? "Rename" : "Create" }}
+              {{ renamed || renamedFolder ? "Rename" : "Create" }}
             </v-btn>
           </v-card-actions>
         </v-form>

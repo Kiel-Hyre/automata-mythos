@@ -24,6 +24,10 @@
   `--trust`.
 - The examples **calculator**, **dice**, **notes** and **weather**.
 - The page shows the files that your programs save.
+- The list of files has real folders. You can open, close, rename and delete them,
+  and drag files into them. The `SUMMON`s of your other files change along.
+- You can type commands in the terminal of the page, like `myth hello.myth --run`,
+  `ls` and `cat hello.myth`.
 
 ### Changed
 

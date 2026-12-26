@@ -6,13 +6,14 @@ of the results moves them to the bottom of the page and back.
 
 ## Files
 
-- **+** in the list of files makes a new one. Other files use it with `SUMMON`
-  and its name. The pencil
-  renames a file and the bin deletes it. **Library** files come with Mythos, and
-  can only be read.
+- **+** makes a new file. Other files use it with `SUMMON` and its name.
+- Type a `/` in the name to put it in a folder, or press the **+** of a folder.
+  `tools/dice` is `SUMMON "tools.dice";` in other files.
+- Click a folder to open or close it. Drag a file to a folder to move it there.
+- The pencil renames a file or a folder, and the bin deletes it. When a file gets
+  another name or folder, the `SUMMON`s of your other files change along.
 - A file with a triangle in front of it has an `OLYMPUS`, so it can run.
-- Type a `/` in the name to put a file in a folder. `tools/dice` is
-  `SUMMON "tools.dice";` in other files.
+- **Library** files come with Mythos, and can only be read.
 - **Saved by programs** has the files that programs made with `std.files`. Click
   one to read, download or delete it.
 - Closing a tab doesn't delete the file. Click it in the list to open it again.
@@ -46,19 +47,17 @@ another computer, so download what you want to keep.
 **Compile** only does the first half. Use it to see if a program is right, or to
 look at its tokens and its WebAssembly.
 
-The blue lines in the terminal are the calls that the page makes:
+The first line in the terminal is the command that does the same as the button,
+and the blue lines are the calls that the page makes:
 
 | Call | What it does |
 | --- | --- |
 | `POST /api/lexxer/compile/` | **Compile**: sends your text to the server, which compiles it |
 | `POST /api/lexxer/run/` | **Run**: the same, and then it runs the program |
-| `node --permission myth/locked.mjs` | what the server starts for that: a process that can't reach anything |
+| `node --permission … myth/locked.mjs` | what the server starts for both: a process that can only read the folder `myth`, with the compiler in it |
 
-With Mythos on your own computer, one command does the same:
-
-```
-myth examples/hello.myth --run
-```
+The steps below those lines are the parts of the compiler, with the time that each
+of them took.
 
 When a program asks for something with `OFFER`, type your answer below its
 output and press Enter. **Stop** ends a program that is still running.
@@ -69,6 +68,31 @@ them. On your own computer there are no such limits.
 
 The other tabs show the **Problems** in this file and in what it summons, the
 **Tokens** that the compiler found, and the **WebAssembly** that it made.
+
+## Commands
+
+You can also type commands in the terminal, below its last line:
+
+```
+$ myth hello.myth --run
+Hello from Olympus!
+```
+
+| Command | What it does |
+| --- | --- |
+| `myth hello.myth` | compile it, and show the steps |
+| `myth hello.myth --run` | compile and run it, and only show what it shows |
+| `myth hello.myth --compile --run` | both, like the **Run** button |
+| `myth hello.myth --format` | tidy the spacing of the file first |
+| `myth hello.myth --wat` | show the WebAssembly |
+| `ls` and `ls tools` | show your files, or those in a folder |
+| `cat hello.myth` | show what is in a file |
+| `clear` | empty the terminal |
+| `help` | show these commands |
+
+Tab fills in the rest of a name, the up arrow brings back what you typed before,
+and Ctrl+C stops a program. The `myth` command on your own computer works the same
+way, only there it also writes the `.wasm` file next to your program.
 
 ## Guide
 
@@ -94,4 +118,6 @@ On a Mac, use Cmd in place of Ctrl for the first four.
 | Shift+Alt+F | format |
 | Ctrl+Space | show suggestions |
 | Ctrl+Shift+Space | show parameter help |
+| Ctrl+C | in the terminal: stop the program |
+| Ctrl+L | in the terminal: empty it |
 | F11 | give the editor the whole page, Esc goes back |

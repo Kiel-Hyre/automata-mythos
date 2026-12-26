@@ -115,18 +115,44 @@ const withoutComments = source =>
 /** monsters.sea is the file monsters/sea.myth */
 export const pathOf = name => `${name.replace(/\./g, "/")}.myth`;
 
+const toName = text => text.replace(/\.myth$/, "").replace(/[/\\]+/g, ".");
+
 /**
  * Every SUMMON of a program, and what goes before the dot: the a of a.hit, or
  * the whole name of a file in a folder, like the std.files of std.files.read.
  */
 const summonsIn = source =>
   all(SUMMON, withoutComments(source)).map(([, text, short]) => {
-    const name = text.replace(/\.myth$/, "").replace(/[/\\]+/g, ".");
+    const name = toName(text);
     return { name, alias: short || (name.includes(".") ? name : undefined) };
   });
 
 /** The names of the files that a program asks for. */
 export const summonedBy = source => summonsIn(source).map(({ name }) => name);
+
+/**
+ * A program after a file that it summons got another name. In a folder the
+ * whole name is in front of everything from that file, so that changes too:
+ * tools.dice.roll(2) becomes games.dice.roll(2).
+ */
+export function renameSummoned(source, from, to) {
+  const summons = summonsIn(source).filter(({ name }) => name === from);
+  if (!summons.length) return source;
+  const isWhole = summons.some(({ alias }) => alias === from);
+  const start = to.includes(".") ? `${to}.` : "";
+  const parts = new RegExp(
+    [
+      '(\\bSUMMON\\s+)"([^"\\n]*)"',
+      STRING_OR_COMMENT.source,
+      `(?<![\\w.])${from.replace(/\./g, "\\.")}\\.(?=\\w)`
+    ].join("|"),
+    "g"
+  );
+  return source.replace(parts, (match, summon, text) => {
+    if (summon) return toName(text) === from ? `${summon}"${to}"` : match;
+    return isWhole && match === `${from}.` ? start : match;
+  });
+}
 
 export const hasOlympus = source => /\bOLYMPUS\b/.test(mask(source));
 

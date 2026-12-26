@@ -13,7 +13,13 @@ import {
   suggestWhileTyping,
   toAnnotation
 } from "@/editor";
-import { hasOlympus, mainFile, pathOf, summonedBy } from "@/editor/words.mjs";
+import {
+  hasOlympus,
+  mainFile,
+  pathOf,
+  renameSummoned,
+  summonedBy
+} from "@/editor/words.mjs";
 import {
   EXAMPLES,
   KEY,
@@ -23,8 +29,10 @@ import {
   storeFiles,
   toFile
 } from "@/files";
+import { HELP, inFolder, plainPath, readMyth, wordsOf } from "@/commands.mjs";
 import { Program } from "@/program";
 import { recall, remember } from "@/storage";
+import { version } from "../../package.json";
 
 // Tabs, in the order of Mythos.vue
 const TERMINAL = 0;
@@ -42,6 +50,11 @@ const DOCUMENTS = [
 ];
 
 const MAX_ERRORS = 10; // in the terminal, the Problems tab has them all
+// What runs.py starts, for every request
+const NODE =
+  "node --permission --allow-fs-read=myth --max-old-space-size=256 " +
+  "myth/locked.mjs";
+const MAX_LINES = 30000; // in there, of all programs together
 
 /** What an empty file shows. */
 const startingHelp = name => `Write a program here:
@@ -160,6 +173,7 @@ export default {
       wat: "",
       mainName: "", // the file that was compiled
       willRun: false, // and should it run after that?
+      isTyped: false, // did someone type a command, or press a button?
 
       formatting: false,
       notice: "",
@@ -168,7 +182,8 @@ export default {
       guide: { document: "tutorial", section: "" },
       isGuideOpened: false,
       showNaming: false,
-      renamed: null,
+      renamed: null, // the file that gets another name
+      renamedFolder: "", // or the folder
       newName: ""
     };
   },
@@ -205,14 +220,29 @@ export default {
     running() {
       return this.status === "running" || this.status === "waiting";
     },
+    namingTitle() {
+      if (this.renamedFolder) return "Rename the folder";
+      return this.renamed ? "Rename" : "New file";
+    },
     nameProblem() {
       const name = this.toName(this.newName);
-      if (!name) return "Type a name";
-      const same = this.files.find(file => file.name === name);
-      if (!same || same === this.renamed) return "";
-      return same.isLibrary
-        ? `${pathOf(name)} is part of Mythos itself`
-        : `There already is a ${pathOf(name)}`;
+      if (!name || /[/\\]\s*$/.test(this.newName)) return "Type a name";
+      const problems = this.renamedFolder
+        ? this.filesIn(this.renamedFolder).map(file =>
+            this.takenBy(this.nameIn(name, file), file)
+          )
+        : [this.takenBy(name, this.renamed)];
+      return problems.find(Boolean) || "";
+    },
+    mainToRun() {
+      return this.fileToRun().name;
+    },
+    /** What the commands of the terminal can use. */
+    paths() {
+      const own = this.files.filter(({ isLibrary }) => !isLibrary);
+      return own
+        .map(({ name }) => pathOf(name))
+        .concat(Object.keys(this.saved));
     }
   },
   methods: {
@@ -317,35 +347,57 @@ export default {
     // Compiling and running
 
     compile() {
-      return this.build(false);
+      return this.press("");
     },
     run() {
-      return this.build(true);
+      return this.press(" --compile --run");
+    },
+    /** A button does the same as a command, on an empty screen. */
+    press(options) {
+      if (this.compiling) return;
+      this.stop();
+      const main = this.fileToRun();
+      const path = pathOf(main.name);
+      const command = `myth ${/\s/.test(path) ? `"${path}"` : path}${options}`;
+      this.lines = [{ kind: "typed", text: command }];
+      this.isTyped = false;
+      return this.build(main, { run: Boolean(options), compile: true });
     },
     /**
      * Compile on the server, and then maybe run it there. The terminal shows
      * the calls that do this, so keep those lines the same as the code: see
-     * ask(), program.js and views.py.
+     * ask(), program.js, views.py and runs.py.
+     * @param {object} main the file to start with
+     * @param {object} options which of run, compile and wat to do. With compile
+     *   it shows how, and without only what comes out
      */
-    async build(willRun) {
-      if (this.compiling) return;
-      this.stop();
-      this.clearResults();
+    async build(main, options) {
+      const willRun = Boolean(options.run);
+      this.errors = [];
+      this.warnings = [];
+      this.tokens = [];
+      this.wat = "";
       this.status = "compiling";
       this.willRun = willRun;
+      this.shows = options;
       this.tab = TERMINAL;
-      const main = this.fileToRun();
       this.mainName = main.name;
-      this.lines = [
-        { kind: "note", text: `Compiling ${pathOf(main.name)}` },
-        {
-          kind: "command",
-          text: `POST /api/lexxer/${willRun ? "run" : "compile"}/`,
-          detail: `sends your text to the server, to compile ${
-            willRun ? "and run " : ""
-          }it`
-        }
-      ];
+      if (options.compile) {
+        this.print([
+          {
+            kind: "command",
+            text: `POST /api/lexxer/${willRun ? "run" : "compile"}/`,
+            detail: "sends your text to the server"
+          },
+          {
+            kind: "command",
+            text: NODE,
+            detail: `the server starts this, to compile ${
+              willRun ? "and run " : ""
+            }it`
+          }
+        ]);
+      }
       if (!willRun) {
         const answer = await this.ask("compile", main);
         if (this.showCompiled(answer)) this.status = "compiled";
@@ -355,18 +407,8 @@ export default {
         onCompiled: answer => {
           if (!this.showCompiled(answer)) return;
           this.status = "running";
-          this.lines.push(
-            { kind: "note", text: `Running ${pathOf(main.name)}` },
-            {
-              kind: "command",
-              text: "node --permission myth/locked.mjs",
-              detail: "runs the WebAssembly on the server"
-            }
-          );
         },
-        onLines: lines => {
-          this.lines = this.lines.concat(Object.freeze(lines));
-        },
+        onLines: this.print,
         onOffer: ({ saved }) => {
           this.keepSaved(saved);
           this.status = "waiting";
@@ -383,9 +425,14 @@ export default {
       this.errors = errors;
       this.warnings = warnings;
       if (data) {
-        this.lines.push(...data.steps.map(step => ({ kind: "step", ...step })));
+        if (this.shows.compile) {
+          this.print(data.steps.map(step => ({ kind: "step", ...step })));
+        }
         this.tokens = Object.freeze(data.lexical);
         this.wat = data.wat || "";
+        if (this.shows.wat && data.wat) {
+          this.print([{ kind: "echo", text: data.wat }]);
+        }
       }
       if (errors.length) this.showErrors(errors);
       return !errors.length;
@@ -410,7 +457,10 @@ export default {
         const text = "Not run, because it didn't compile.";
         shown.push({ kind: "note", text });
       }
-      this.lines = this.lines.concat(shown);
+      this.print(shown);
+    },
+    print(lines) {
+      this.lines = this.lines.concat(Object.freeze(lines)).slice(-MAX_LINES);
     },
     withLine({ file, line, message }) {
       if (!line) return message;
@@ -422,11 +472,7 @@ export default {
       if (type !== "failed") return;
       const error = { code: "runtime", file, line, char_line, message };
       this.errors = [error];
-      this.lines = this.lines.concat({
-        ...error,
-        kind: "error",
-        text: this.withLine(error)
-      });
+      this.print([{ ...error, kind: "error", text: this.withLine(error) }]);
     },
     answer(text) {
       this.status = "running";
@@ -443,12 +489,86 @@ export default {
         Object.entries(all).filter(([, text]) => text !== null)
       );
     },
-    clearResults() {
+
+    // Commands in the terminal, see commands.mjs
+
+    async type(line) {
+      const [command, ...words] = wordsOf(line);
+      const known = {
+        myth: this.typeMyth,
+        ls: this.typeList,
+        cat: this.typeCat,
+        clear: this.typeClear,
+        help: () => this.printText(HELP)
+      };
+      this.isTyped = true;
+      this.print([{ kind: "typed", text: line }]);
+      if (Object.keys(known).includes(command)) await known[command](words);
+      else
+        this.printError(
+          `There is no ${command} here. help shows what there is`
+        );
+    },
+    async typeMyth(words) {
+      const { path, options, problem } = readMyth(words);
+      if (problem) return this.printError(problem);
+      if (options.version) return this.printText(`Mythos ${version}`);
+      if (options.help || !path) return this.printText(HELP);
+      const file = this.files.find(({ name }) => pathOf(name) === path);
+      if (!file) {
+        const isClose = this.paths.includes(`${path}.myth`);
+        const tip = isClose ? `. Did you mean ${path}.myth?` : "";
+        return this.printError(
+          `Can't read ${path}: there is no such file${tip}`
+        );
+      }
+      if (options.trust) {
+        const text = "--trust does nothing here, only on your own computer";
+        this.print([{ kind: "note", text }]);
+      }
+      if (options.format && !file.isLibrary) {
+        const { errors, data } = await this.ask("format", file);
+        if (!errors.length && data.formatted !== file.code) {
+          if (file === this.file) this.replaceSpacing(data.formatted);
+          else this.replaceCode(file, data.formatted);
+          this.printText(`${path}: formatted`);
+        }
+      }
+      const isShown = options.compile || !(options.run || options.wat);
+      return this.build(file, { ...options, compile: isShown });
+    },
+    typeList([word = ""]) {
+      const folder = plainPath(word);
+      const library = this.files.filter(({ isLibrary }) => isLibrary);
+      const names =
+        inFolder(folder, this.paths) ||
+        inFolder(
+          folder,
+          library.map(({ name }) => pathOf(name))
+        );
+      if (names) this.printText(names.join("\n"));
+      else this.printError(`There is no folder ${folder}`);
+    },
+    typeCat(words) {
+      if (!words.length)
+        return this.printError("Say which file, like: cat hello.myth");
+      for (const path of words.map(plainPath)) {
+        const file = this.files.find(({ name }) => pathOf(name) === path);
+        const isSaved = Object.keys(this.saved).includes(path);
+        if (file) this.printText(file.code.replace(/\n$/, ""));
+        else if (isSaved) this.printText(this.saved[path].replace(/\n$/, ""));
+        else this.printError(`There is no file ${path}`);
+      }
+    },
+    typeClear() {
       this.lines = [];
-      this.errors = [];
-      this.warnings = [];
-      this.tokens = [];
-      this.wat = "";
+      this.status = "done";
+    },
+    printText(text) {
+      this.print([{ kind: "echo", text }]);
+    },
+    printError(text) {
+      this.print([{ kind: "error", text }]);
     },
 
     // Files
@@ -502,7 +622,11 @@ export default {
     },
     replaceCode(file, code) {
       file.code = code;
-      if (this.docs.has(file.id)) this.docs.get(file.id).setValue(code);
+      const doc = this.docs.get(file.id);
+      if (!doc) return;
+      const cursor = doc.getCursor();
+      doc.setValue(code);
+      doc.setCursor(cursor);
     },
     openGuide(document, section = "") {
       this.guide = { document, section };
@@ -533,13 +657,19 @@ export default {
       this.shown = "";
       this.keepSaved({ [name]: null });
     },
-    remove(file) {
+    /** Delete files, which can be all of those in a folder. */
+    remove(files, folder = "") {
+      const lost = files.filter(file => !hasCopy(file));
+      const what = folder
+        ? `${folder} and the ${files.length} files in it`
+        : pathOf(files[0].name);
       const maybeLost =
-        `Delete ${pathOf(
-          file.name
-        )}? It can't be brought back, so download it ` +
-        "first if you want to keep it.";
-      if (!hasCopy(file) && !confirm(maybeLost)) return;
+        `Delete ${what.replace("the 1 files", "the file")}? That can't be ` +
+        "brought back, so download what you want to keep first.";
+      if ((folder || lost.length) && !confirm(maybeLost)) return;
+      files.forEach(this.removeOne);
+    },
+    removeOne(file) {
       if (this.openIds.length > 1) {
         if (this.openIds.includes(file.id)) this.close(file);
       } else if (file === this.file) {
@@ -621,23 +751,72 @@ export default {
         .trim();
     },
     /** Ask for a new name for a file, or for the name of a new one. */
-    askName(file) {
+    askName(file, folder = "") {
       if (file && file.isLibrary)
         return this.tell(`${pathOf(file.name)} can't be changed`);
       this.renamed = file;
-      this.newName = file ? file.name.replace(/\./g, "/") : "";
+      this.renamedFolder = "";
+      this.newName = file
+        ? file.name.replace(/\./g, "/")
+        : folder && `${folder}/`;
       this.showNaming = true;
+    },
+    askFolder(folder) {
+      this.renamed = null;
+      this.renamedFolder = this.newName = folder;
+      this.showNaming = true;
+    },
+    filesIn(folder) {
+      const isInside = ({ name }) => pathOf(name).startsWith(`${folder}/`);
+      return this.files.filter(file => !file.isLibrary && isInside(file));
+    },
+    /** The name of a file after its folder, renamedFolder, gets another one. */
+    nameIn(newFolder, { name }) {
+      return newFolder + name.slice(this.renamedFolder.length);
+    },
+    /** Why a name can't be used, when another file than this one has it. */
+    takenBy(name, file) {
+      const same = this.files.find(other => other.name === name);
+      if (!same || same === file) return "";
+      return same.isLibrary
+        ? `${pathOf(name)} is part of Mythos itself`
+        : `There already is a ${pathOf(name)}`;
+    },
+    /** Someone dragged a file to a folder, "" is outside of all of them. */
+    move(file, folder) {
+      const [last] = file.name.split(".").slice(-1);
+      const name = folder ? `${folder.replace(/\//g, ".")}.${last}` : last;
+      const problem = this.takenBy(name, file);
+      if (problem) this.tell(problem);
+      else this.renameFiles([[file, name]]);
+    },
+    /** Give files another name, also where the others SUMMON them. */
+    renameFiles(names) {
+      const changed = new Set();
+      for (const [file, name] of names) {
+        for (const other of this.files) {
+          const code = renameSummoned(other.code, file.name, name);
+          if (other.isLibrary || code === other.code) continue;
+          this.replaceCode(other, code);
+          changed.add(other);
+        }
+        file.name = name;
+      }
+      if (changed.size) {
+        const count = changed.size === 1 ? "1 file" : `${changed.size} files`;
+        this.tell(`Changed the SUMMON in ${count} too`);
+      }
+      this.editor.performLint();
     },
     nameFile() {
       if (this.nameProblem) return;
       const name = this.toName(this.newName);
       this.showNaming = false;
-      if (this.renamed) {
-        this.renamed.name = name;
-        this.editor.performLint();
-      } else {
-        this.addFile(name);
-      }
+      if (this.renamedFolder) {
+        const files = this.filesIn(this.renamedFolder);
+        this.renameFiles(files.map(file => [file, this.nameIn(name, file)]));
+      } else if (this.renamed) this.renameFiles([[this.renamed, name]]);
+      else this.addFile(name);
       // The dialog gives the focus back to the button that opened it
       this.$nextTick(() => this.editor.focus());
     },

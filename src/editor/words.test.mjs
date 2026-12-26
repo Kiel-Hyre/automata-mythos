@@ -9,6 +9,7 @@ import {
   NATIVE,
   parameterHelp,
   PARENTHESES,
+  renameSummoned,
   suggest,
   WORDS
 } from "./words.mjs";
@@ -24,6 +25,34 @@ const LIBRARY = Object.fromEntries(
       read(`library/${path.replace(/\\/g, "/")}`)
     ])
 );
+
+test("a file that gets another name", () => {
+  const rename = (from, to, before) => renameSummoned(before, from, to);
+  const program = `SUMMON "tools.dice"; ?? "tools.dice" tools.dice.x
+SUMMON "tools.dicey";
+OLYMPUS |<| ECHO("tools.dice.x" + tools.dice.roll(1) + mytools.dice.a + tools.dicey.b); |>|`;
+  equal(
+    rename("tools.dice", "games.luck", program),
+    `SUMMON "games.luck"; ?? "tools.dice" tools.dice.x
+SUMMON "tools.dicey";
+OLYMPUS |<| ECHO("tools.dice.x" + games.luck.roll(1) + mytools.dice.a + tools.dicey.b); |>|`
+  );
+  const short = 'SUMMON "tools/dice.myth" AS d; OLYMPUS |<| d.roll(1); |>|';
+  equal(
+    rename("tools.dice", "dice", short),
+    'SUMMON "dice" AS d; OLYMPUS |<| d.roll(1); |>|'
+  );
+  equal(
+    rename("tools.dice", "dice", 'SUMMON "tools.dice"; GOLD a = tools.dice.x;'),
+    'SUMMON "dice"; GOLD a = x;'
+  );
+  equal(
+    rename("dice", "tools.dice", 'SUMMON "dice"; GOLD a = x;'),
+    'SUMMON "tools.dice"; GOLD a = x;'
+  );
+  const other = "OLYMPUS |<| tools.dice.roll(1); |>|";
+  equal(rename("tools.dice", "dice", other), other);
+});
 
 const PROGRAM = `?? Cerberus isn't a name
 CHEST Hero |<| SONG name; GOLD cunning = LEAST(1, cost), age; |>|
