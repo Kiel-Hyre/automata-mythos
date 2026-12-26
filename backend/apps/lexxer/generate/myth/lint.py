@@ -151,7 +151,7 @@ class Linter:
             # Converted to SILVER, or to SONG where dropping decimals is plain to see
             if node.type.name == 'SILVER':
                 self.warn(value, 'Both sides are GOLD, so this drops the decimals before '
-                    'it becomes SILVER. Use toSilver(...) on one side to keep them')
+                    'it becomes SILVER. Use SILVER(...) on one side to keep them')
 
 
 def word(node):
