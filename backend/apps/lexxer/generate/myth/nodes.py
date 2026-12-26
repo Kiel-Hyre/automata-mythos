@@ -50,13 +50,16 @@ class Nothing(Expr):
 class Name(Expr):
     name: str
     symbol: Any = field(default=None, init=False)  # checker
+    quest: Any = field(default=None, init=False)  # checker, when it is the name of a QUEST
 
 
 @dataclass(eq=False)
 class Call(Expr):
     name: str
     args: List[Expr]
-    target: Any = field(default=None, init=False)  # checker
+    target: Any = field(default=None, init=False)  # checker, the QUEST with this name
+    # What holds the QUEST, when that isn't its own name: math.add(2, 3)
+    callee: Optional[Expr] = None
 
 
 @dataclass(eq=False)
@@ -119,6 +122,16 @@ class Param(Node):
     name: str
     dims: int
     symbol: Any = field(default=None, init=False)  # checker
+
+
+@dataclass(eq=False)
+class QuestShape(Node):
+    """The type of something that holds a QUEST: ``QUEST<GOLD>``. A parameter
+    also says what that QUEST takes: ``QUEST<GOLD> how(GOLD n)``"""
+    params: Optional[List[Param]]  # None when its value decides that
+    reward: Any  # TypeName, QuestShape or None
+    reward_dims: int
+    name = 'QUEST'
 
 
 @dataclass(eq=False)
@@ -227,6 +240,7 @@ class Olympus(Node):
 @dataclass(eq=False)
 class Summon(Node):
     name: str  # of a file, without .myth
+    alias: Optional[str] = None  # what comes after AS
 
 
 @dataclass(eq=False)

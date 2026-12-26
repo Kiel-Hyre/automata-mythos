@@ -80,6 +80,10 @@ class MythSyntax:
         '''global : SUMMON TEXT SEMICOLON'''
         p[0] = [n.Summon(*self.at(p, 2), file_name(p[2]))]
 
+    def p_global_summon_as(self, p):
+        '''global : SUMMON TEXT AS ID SEMICOLON'''
+        p[0] = [n.Summon(*self.at(p, 2), file_name(p[2]), p[4])]
+
     def p_global_empty(self, p):
         '''global : SEMICOLON'''
         p[0] = []
@@ -121,15 +125,36 @@ class MythSyntax:
         '''parameter : dataType ID emptyDims'''
         p[0] = n.Param(*self.at(p, 2), p[1], p[2], p[3])
 
+    def p_parameter_quest(self, p):
+        '''parameter : QUEST ID OPPAR parameters CLPAR
+                     | QUEST gives ID OPPAR parameters CLPAR'''
+        name = len(p) - 4
+        shape = n.QuestShape(*self.at(p, 1), p[name + 2], *(p[2] if name == 3 else (None, 0)))
+        p[0] = n.Param(*self.at(p, name), shape, p[name], 0)
+
     def p_emptyDims(self, p):
         '''emptyDims : emptyDims OPBRACK CLBRACK
                      | empty'''
         p[0] = p[1] + 1 if len(p) == 4 else 0
 
     def p_reward(self, p):
-        '''reward : REWARD dataType emptyDims
+        '''reward : REWARD given
                   | empty'''
-        p[0] = (p[2], p[3]) if len(p) == 4 else (None, 0)
+        p[0] = p[2] if len(p) == 3 else (None, 0)
+
+    def p_gives(self, p):
+        '''gives : LT_OP given GT_OP'''
+        p[0] = p[2]
+
+    def p_given(self, p):
+        '''given : dataType emptyDims'''
+        p[0] = p[1], p[2]
+
+    def p_given_quest(self, p):
+        '''given : QUEST OPPAR parameters CLPAR
+                 | QUEST gives OPPAR parameters CLPAR'''
+        gives = p[2] if len(p) == 6 else (None, 0)
+        p[0] = n.QuestShape(*self.at(p, 1), p[len(p) - 2], *gives), 0
 
     # Declarations
 
@@ -152,6 +177,14 @@ class MythSyntax:
         for var in p[2]:
             var.type_name = p[1]
         p[0] = n.Declare(p[1].line, p[1].char_line, p[2])
+
+    def p_declaration_quest(self, p):
+        '''declaration : QUEST variables SEMICOLON
+                       | QUEST gives variables SEMICOLON'''
+        variables = p[len(p) - 2]
+        for var in variables:
+            var.type_name = n.QuestShape(*self.at(p, 1), None, *(p[2] if len(p) == 5 else (None, 0)))
+        p[0] = n.Declare(*self.at(p, 1), variables)
 
     def p_variables(self, p):
         '''variables : variables COMMA variable
@@ -378,12 +411,19 @@ class MythSyntax:
                  | ID OPPAR CLPAR'''
         p[0] = n.Call(*self.at(p, 1), p[1], p[3] if len(p) == 5 else [])
 
+    def p_place_call_field(self, p):
+        '''place : place DOT ID OPPAR arguments CLPAR
+                 | place DOT ID OPPAR CLPAR'''
+        p[0] = n.Call(*self.at(p, 3), p[3], p[5] if len(p) == 7 else [],
+            n.Field(*self.at(p, 3), p[1], p[3]))
+
     def p_place_convert(self, p):
         '''place : GOLD OPPAR expression CLPAR
                  | SILVER OPPAR expression CLPAR
                  | SONG OPPAR expression CLPAR
                  | FATE OPPAR expression CLPAR
-                 | GEMINI OPPAR expression CLPAR'''
+                 | GEMINI OPPAR expression CLPAR
+                 | ORACLE OPPAR expression CLPAR'''
         p[0] = n.Call(*self.at(p, 1), p[1], [p[3]])
 
     def p_place_index(self, p):
@@ -412,6 +452,26 @@ class MythSyntax:
         line = last.lineno if last else 1
         char_line = last.char_line + len(last.value) if last else 1
 
+        if token and token.type == 'OPPAR':
+            before = self.parser.symstack[-2:]
+            if [symbol.type for symbol in before] == ['QUEST', 'ID']:
+                raise MythError(TIPS['QUEST'], SYNTAX, before[0].lineno, before[0].char_line)
+            if [symbol.type for symbol in before] == ['gives', 'ID']:
+                name = before[1].value
+                raise MythError(f'A new QUEST says what it gives back at the end, like QUEST {name}() '
+                    f'REWARD GOLD. QUEST<GOLD> {name} = other; is for one that exists',
+                    SYNTAX, before[1].lineno, before[1].char_line)
+            if 'DOT' in wanted:
+                raise MythError('Only a name can be called, like add(2, 3). Give this QUEST a '
+                    'name first, like QUEST other = ...;', SYNTAX, token.lineno, token.char_line)
+        if token and wanted == {'OPPAR'} and self.parser.symstack[-1].type == 'ID' \
+                and self.parser.symstack[-2].type in ('QUEST', 'gives'):
+            name = self.parser.symstack[-1].value
+            raise MythError(f'Say what {name!r} takes between ( ), like {name}(GOLD n)',
+                SYNTAX, token.lineno, token.char_line)
+        if token and token.type == 'REWARD' and wanted == {'COMMA', 'CLPAR'}:
+            raise MythError('For a QUEST in a parameter, write what it gives back between < >, '
+                'like QUEST<GOLD> how(GOLD n)', SYNTAX, token.lineno, token.char_line)
         if token and token.type == 'OPCURL' and not wanted & {'OPCOLUMN', 'CLCOLUMN', 'OLYMPUS'}:
             raise MythError('{ } can only fill an array where it gets its name, like '
                 'GOLD list[] = {1, 2};', SYNTAX, token.lineno, token.char_line)
@@ -519,7 +579,7 @@ class MythSyntax:
         """Return ``(tree, errors)``. ``tree`` is None when there are errors."""
         self.ERROR_LIST = []
         self.last_token = self.next_token = None
-        self.pending = deque(tokens)
+        self.pending = deque(with_aliases(tokens))
         self.just_read = ''  # the last characters, for explain
         tree = None
         try:
@@ -527,6 +587,27 @@ class MythSyntax:
         except MythError as error:
             self.ERROR_LIST.append(error)
         return (None if self.ERROR_LIST else tree), self.ERROR_LIST
+
+
+def with_aliases(tokens):
+    """After SUMMON "arena" AS a; the three tokens of a.hit become one name, so
+    that it fits wherever a name does: a.hit(), a.total and a.Hero hero;"""
+    aliases = {third.value for first, _, second, third in zip(*(tokens[i:] for i in range(4)))
+        if first.type == 'SUMMON' and second.type == 'AS'}
+    if not aliases:
+        return tokens
+    found = []
+    for i, token in enumerate(tokens):
+        after_alias = i > 1 and tokens[i - 1].type == 'DOT' and tokens[i - 2].value in aliases
+        if token.type == 'ID' and after_alias and (i < 3 or tokens[i - 3].type != 'DOT'):
+            found.pop()
+            whole = found[-1] = type(token)()
+            first = tokens[i - 2]
+            whole.type, whole.value = 'ID', f'{first.value}.{token.value}'
+            whole.lineno, whole.lexpos, whole.char_line = first.lineno, first.lexpos, first.char_line
+        else:
+            found.append(token)
+    return found
 
 
 def file_name(text):

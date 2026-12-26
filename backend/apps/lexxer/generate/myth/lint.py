@@ -54,7 +54,7 @@ class Linter:
             else:
                 self.warn(symbol.node, f'{symbol.name!r} is never used')
         for part in self.parts:
-            for file in sorted(checker.summons[checker.name]):
+            for file in sorted(checker.opened[checker.name]):
                 if file in checker.places[part.name]:
                     self.warn(part, f'{part.name!r} hides the one in {file}.myth. '
                         'Give one of them another name')
@@ -84,7 +84,7 @@ class Linter:
                 break
 
     def lint_ExprStatement(self, node):
-        if not isinstance(node.value, n.Call) or node.value.name == 'GEMINI':
+        if not isinstance(node.value, n.Call) or node.value.name in ('GEMINI', 'ORACLE'):
             tip = ". Did you mean '='?" if getattr(node.value, 'op', '') == '==' else ''
             self.warn(node, f'This value is not used for anything{tip}')
 

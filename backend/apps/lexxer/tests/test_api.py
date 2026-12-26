@@ -11,7 +11,7 @@ from .runner import olympus
 
 class ApiTests(SimpleTestCase):
 
-    def execute(self, source, status=200, action='execute', **more):
+    def execute(self, source, status=200, action='compile', **more):
         response = self.client.post(f'/api/lexxer/{action}/', {'raw_data': source, **more},
             content_type='application/json')
         self.assertEqual(response.status_code, status)
@@ -55,7 +55,7 @@ class ApiTests(SimpleTestCase):
         answer = self.execute(olympus('ECHO(KING);', 'gods'), name='play', files=files)
         self.assertEqual(answer['errors'], [])
         self.assertEqual(answer['data']['files'], ['play', 'gods'])
-        for action in ('execute', 'check'):
+        for action in ('compile', 'execute', 'check'):  # execute is the old name of compile
             answer = self.execute(olympus('ECHO(KIN);', 'gods'), name='play', files=files, action=action)
             self.assertEqual(answer['errors'][0]['file'], 'play')
             answer = self.execute(olympus('', 'other'), name='play', files=files, action=action)

@@ -21,7 +21,9 @@ const FAILURES = {
     "9223372036854775807. Use SILVER for bigger numbers",
   13: () => "This answer is too big for SILVER",
   14: () => "This has no answer, like a root of a number below zero",
-  15: () => TOO_DEEP
+  15: () => TOO_DEEP,
+  16: () =>
+    "This is used before its declaration, so there is no QUEST in it yet"
 };
 
 /**

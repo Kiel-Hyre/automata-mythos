@@ -186,6 +186,9 @@ OLYMPUS |<|
 |>|
 ```
 
+When a file has a lot in it, give it a short name with
+`SUMMON "party" AS p;`. Then you write `p.Hero` and `p.show(hero)`.
+
 You can also start typing `show` or `Hero` in the first file and pick it from
 the suggestions. The editor then writes the `SUMMON` for you.
 
@@ -196,6 +199,8 @@ program that summons it starts.
 
 - Open **odyssey** from the Examples menu. It is a small game in three files
   that uses every part of Mythos, with comments.
+- Open **calculator** to see how a variable, a `CHEST` and a quest can hold
+  another quest.
 - Look things up in the [language guide](language.md).
 - Learn what [the editor](editor.md) can do.
 - Open the **WebAssembly** tab after a run to see what your program became, and

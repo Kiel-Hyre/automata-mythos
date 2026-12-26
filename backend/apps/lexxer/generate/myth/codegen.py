@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from . import nodes as n
 from .check import constant_number
 from .datatypes import (
-    FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, ArrayType, ChestType
+    FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, ArrayType, ChestType, QuestType
 )
 from .runtime import COLLECT_EVERY, DATA_START, FAILURES, ROOTS_SIZE, SCRATCH_END, load_runtime
 from .wasm import Function, Module
@@ -114,7 +114,9 @@ class CodeGenerator:
         while size != len(collecting):
             size = len(collecting)
             collecting |= {f.name for f in functions
-                if any(i[0] == 'call' and i[1] in collecting for i in f.body)}
+                if any(i[0] == 'call' and i[1] in collecting or
+                    i[0] == 'call_indirect' and not collecting.isdisjoint(self.module.table)
+                    for i in f.body)}
         has_frames = False
         for function in functions:
             framed = bool(function.slots) and function.name in collecting
@@ -670,7 +672,27 @@ class CodeGenerator:
         self.emit('i32.const', 0)
 
     def expr_Name(self, node):
+        if node.quest:
+            # The QUEST itself is its place in the table of the module
+            table, name = self.module.table, self.names[node.quest]
+            if name not in table:
+                table.append(name)
+            self.emit('i32.const', table.index(name) + 1)
+            return
         self.emit('global.get' if node.symbol.is_global else 'local.get', self.names[node.symbol])
+        if node.symbol.is_global and isinstance(node.type, QuestType):
+            # Something above its declaration can already run a QUEST that uses it
+            with self.temporary('i32') as quest:
+                self.emit('local.tee', quest)
+                self.emit('i32.eqz')
+                self.emit('if', self.label('no_quest'))
+                self.emit('i32.const', FAILURES['NO_QUEST'])
+                self.position(node)
+                self.emit('i32.const', 0)
+                self.emit('call', '$fail')
+                self.emit('unreachable')
+                self.emit('end')
+                self.emit('local.get', quest)
 
     def address(self, node, *later):
         """Push where a field or array item is, and return the offset to add."""
@@ -701,16 +723,32 @@ class CodeGenerator:
             self.expr_Field(node)
 
     def expr_Call(self, node):
-        for index, arg in enumerate(node.args):
-            self.operand(arg, *node.args[index + 1:])
+        if node.callee:
+            type = node.callee.type
+            with self.temporary('i32') as quest:
+                self.expr(node.callee)
+                self.emit('local.set', quest)
+                self.arguments(node)
+                self.emit('local.get', quest)
+            self.emit('call_indirect', (tuple(p.wasm for p in type.params), type.reward.wasm))
+            return
+        self.arguments(node)
         if node.target:
             self.emit('call', self.names[node.target])
         elif node.name in PRIMITIVES:
             self.convert(node, node.args[0].type, node.type)
         elif node.name == 'GEMINI':
             self.emit('call', '$twin')
+        elif node.name == 'ORACLE':
+            # The value itself doesn't matter, but working it out can do something
+            self.emit('drop')
+            self.emit('i32.const', self.song(str(node.args[0].type)))
         else:
             getattr(self, 'native_' + node.name)(node, node.args[0].type)
+
+    def arguments(self, node):
+        for index, arg in enumerate(node.args):
+            self.operand(arg, *node.args[index + 1:])
 
     def native_MEASURE(self, node, type):
         if type is SONG:
@@ -842,4 +880,4 @@ class CodeGenerator:
 
 def calls_quest(node):
     """True when this runs a QUEST from the program itself."""
-    return any(isinstance(part, n.Call) and part.target for part in n.walk(node))
+    return any(isinstance(part, n.Call) and (part.target or part.callee) for part in n.walk(node))

@@ -4,6 +4,85 @@ What programs do once they are compiled.
 from .runner import RunTestCase, olympus
 
 
+PLUS = '''
+QUEST plus(GOLD a, GOLD b) REWARD GOLD |<| BESTOW a + b; |>|
+QUEST times(GOLD a, GOLD b) REWARD GOLD |<| BESTOW a * b; |>|
+'''
+
+
+class HeldQuestTests(RunTestCase):
+    """A variable, a CHEST, a parameter or a REWARD can hold a QUEST."""
+
+    def test_in_a_variable(self):
+        self.assertPrints(
+            'QUEST x() |<| ECHO("hi"); |>| QUEST y() |<| ECHO("bye"); |>|'
+            + olympus('QUEST yow = x; yow(); QUEST other = yow; yow = y; yow(); other();'), 'hi', 'bye', 'hi')
+        self.assertPrints(PLUS + 'PANDORA QUEST<GOLD> BEST = times; QUEST<GOLD> how = plus;'
+            + olympus('''
+                ECHO(how(2, 3)); how = BEST; ECHO(how(how(2, 3), 4));
+                QUEST<GOLD> a = plus, b = times; ECHO(a(b(2, 5), b(1, 1)));'''), '5', '24', '11')
+
+    def test_in_a_chest(self):
+        self.assertPrints(PLUS + '''
+            CHEST Maths |<| SONG name = "maths"; QUEST<GOLD> add = plus; QUEST<GOLD> multiply = times; |>|
+            CHEST Box |<| Maths maths; Maths many[2]; |>|
+            QUEST make() REWARD Maths |<| ECHO("made"); Maths m; m.add = times; BESTOW m; |>|
+            ''' + olympus('''
+                Maths m; ECHO(m.add(2, 3) + " " + m.multiply(2, 3));
+                Maths copy = GEMINI(m); m.add = m.multiply; ECHO(m.add(2, 3) + " " + copy.add(2, 3));
+                Box box; ECHO(box.maths.add(box.many[1].multiply(4, 5), 1));
+                ECHO(make().add(5, 5));'''), '5 6', '6 5', '21', 'made', '25')
+
+    def test_as_a_parameter_and_a_reward(self):
+        self.assertPrints(PLUS + '''
+            QUEST half(SILVER n) REWARD SILVER |<| BESTOW n / 2; |>|
+            QUEST change(SILVER list[], QUEST<SILVER> how(SILVER n)) |<|
+              CHRONO (GOLD i PAST 0 FUTURE 1) |<| list[i] = how(list[i]); |>| |>|
+            QUEST pick(FATE add) REWARD QUEST<GOLD>(GOLD a, GOLD b) |<|
+              TRIAL (add) |<| BESTOW plus; |>| BESTOW times; |>|
+            QUEST twice(QUEST<GOLD> how(GOLD a, GOLD b)) REWARD GOLD |<| BESTOW how(how(2, 3), 3); |>|
+            ''' + olympus('''
+                SILVER list[] = {3, 5}; change(list, half); ECHO(list[0] + list[1]);
+                QUEST<GOLD> how = pick(CURSED); ECHO(how(6, 7)); ECHO(twice(pick(BLESSED)));
+                QUEST<QUEST<GOLD>(GOLD a, GOLD b)> choose = pick; how = choose(BLESSED); ECHO(how(6, 7));'''),
+            '4.0', '42', '8', '13')
+
+    def test_every_type_goes_in_and_out(self):
+        self.assertPrints('''
+            CHEST Hero |<| SONG name = "Ajax"; |>|
+            QUEST rename(Hero hero, SONG names[], GOLD i) REWARD Hero |<| hero.name = names[i]; BESTOW hero; |>|
+            QUEST split(SONG text) REWARD SONG[] |<| SONG out[] = {text + "1", text + "2"}; BESTOW out; |>|
+            QUEST not(FATE f) REWARD FATE |<| BESTOW NOT f; |>|
+            ''' + olympus('''
+                QUEST<Hero> r = rename; QUEST<SONG[]> s = split; QUEST<FATE> n = not;
+                Hero hero; ECHO(r(hero, s("Nestor"), 1).name + n(BLESSED)); ECHO(hero.name);'''),
+            'Nestor2CURSED', 'Nestor2')
+
+    def test_calls_in_calls(self):
+        """What is already worked out has to survive the QUEST that is run."""
+        self.assertPrints('''
+            QUEST star(SONG a, SONG b) REWARD SONG |<| BESTOW a + "*" + b; |>|
+            QUEST fold(QUEST<SONG> how(SONG a, SONG b), GOLD n) REWARD SONG |<|
+              TRIAL (n == 0) |<| BESTOW "" + n; |>| BESTOW how(how("" + n, fold(how, n - 1)), "" + n); |>|
+            ''' + olympus('ECHO(fold(star, 3));'), '3*2*1*0*1*2*3')
+
+
+class OracleTests(RunTestCase):
+
+    def test_the_type_of_a_value(self):
+        self.assertPrints(PLUS + '''
+            CHEST Hero |<| SILVER hp; QUEST<GOLD> hit = plus; |>|
+            QUEST shout() REWARD SONG[] |<| ECHO("shout"); SONG all[2]; BESTOW all; |>|
+            ''' + olympus('''
+                GOLD x = 5; Hero h; Hero team[2][2]; Hero nobody = NONE;
+                ECHO(ORACLE(x)); ECHO(ORACLE(x / 2.0)); ECHO(ORACLE("a")); ECHO(ORACLE(x > 1));
+                ECHO(ORACLE(h) + ORACLE(h.hp) + ORACLE(team) + ORACLE(team[0][1]) + ORACLE(nobody) + ORACLE(NONE));
+                ECHO(ORACLE(plus)); ECHO(ORACLE(h.hit)); ECHO(ORACLE(shout())); ECHO(ORACLE(ORACLE(x)));
+                HYDRA (ORACLE(x)) |<| HEAD ("SONG"): ECHO("no"); CHOP; HEAD ("GOLD"): ECHO("yes"); CHOP; |>|'''),
+            'GOLD', 'SILVER', 'SONG', 'FATE', 'HeroSILVERHero[][]HeroHeroNONE', 'QUEST<GOLD>(GOLD, GOLD)',
+            'QUEST<GOLD>(GOLD, GOLD)', 'shout', 'SONG[]', 'SONG', 'yes')
+
+
 class ExpressionTests(RunTestCase):
 
     def check(self, *pairs):

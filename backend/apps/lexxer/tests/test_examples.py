@@ -30,6 +30,8 @@ EXPECTED = {
     'sorting': ([], ['Before: 42 7 19 3 88 1 ', 'After:  1 3 7 19 42 88 ']),
     'voyage': ([], ['Argo is 480 miles from home', 'Argo is 1680 miles from home',
         'Argo is 1960 miles from home', 'The longest leg took 30 of 49 days']),
+    'calculator': ([], ['2 + 3 = 5', '2 * 3 = 6', '1 + 2 + 3 + 4 = 10',
+        '1 * 2 * 3 * 4 = 24', '20 + 22 = 42']),
     'linked_list': ([], ['1. Troy', '2. Ogygia', '3. Ithaca']),
 }
 
@@ -78,5 +80,6 @@ class ExampleTests(RunTestCase):
         left, home = lines.index('Who left:'), lines.index('Who came home:')
         self.assertTrue(all('\t100 hp' in line for line in lines[left + 1:home]))
         self.assertFalse(all('\t100 hp' in line for line in lines[home + 1:home + 4]))
+        self.assertIn('Points are GOLD, an average is SILVER', lines)
         self.assertIn('Rich: BLESSED, captain: Circe, letters: 5', lines)
         self.assertEqual(play('', '?', '1')[-1], 'Try other weapons')

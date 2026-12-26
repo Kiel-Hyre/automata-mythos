@@ -161,7 +161,7 @@ def join(trees):
     main = [*trees.values()][-1]
     summons = {}
     for name, tree in trees.items():
-        summons[name] = {summon.name for summon in tree.summons}
+        summons[name] = tree.summons
         for part in tree.chests + tree.quests + tree.globals:
             part.file = name
     for kind in ('chests', 'quests', 'globals'):

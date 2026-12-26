@@ -1,5 +1,23 @@
 # Changes
 
+## 1.1.0
+
+### New
+
+- A variable can hold a `QUEST`: `QUEST<GOLD> add = plus;` and then `add(2, 3)`.
+  A `CHEST` can too, so `math.add(2, 3)` works. A `QUEST` can get another one as
+  a parameter, `QUEST<GOLD> how(GOLD n)`, or give one back as its `REWARD`.
+- `SUMMON "arena" AS a;` gives a file a short name, for `a.hit()`.
+- `ORACLE(x)` gives the type of a value, like `typeof` in JavaScript.
+- A **Compile** button, which compiles without running.
+- The terminal shows the calls that compile and run a program.
+- The example **calculator**.
+
+### Changed
+
+- `AS` and `ORACLE` are reserved words now, so nothing else can have that name.
+- The address of the compiler is `/api/lexxer/compile/`. The old one still works.
+
 ## 1.0.0
 
 The first version that compiles and runs programs. Before, Mythos only checked

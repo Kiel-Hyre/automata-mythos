@@ -12,7 +12,7 @@ SPACED = {'TRIAL', 'RETRIAL', 'HYDRA', 'HEAD', 'CHRONO', 'HERMES', 'PROPHECY'}
 OPENERS = {'OPPAR', 'OPBRACK', 'OPCURL'}
 CLOSERS = {'CLPAR', 'CLBRACK', 'CLCURL'}
 VALUE_ENDS = {'ID', 'NUM', 'TEXT', 'BOOL', 'NONE', 'CLPAR', 'CLBRACK'}
-CALLABLE = {'ID', 'ECHO', 'OFFER', 'GOLD', 'SILVER', 'SONG', 'FATE', 'GEMINI'}
+CALLABLE = {'ID', 'ECHO', 'OFFER', 'GOLD', 'SILVER', 'SONG', 'FATE', 'GEMINI', 'ORACLE', 'QUEST'}
 
 
 def is_sign(token, before):
@@ -31,6 +31,8 @@ class Formatter:
         self.brackets = 0
         self.last = None  # the token before this one, comments don't count
         self.last_sign = False  # was that a - that belongs to a number?
+        self.gives = 0  # how many < of QUEST<GOLD> are open
+        self.last_gives = False  # was that a < or > of those?
         self.after_comment = False
         self.last_line = 1  # where the previous item was in the source
 
@@ -95,6 +97,8 @@ class Formatter:
     def token(self, token):
         kind, last = token.type, self.last
         sign = is_sign(token, last)
+        opens = kind == 'LT_OP' and last.type == 'QUEST'
+        closes = kind == 'GT_OP' and self.gives > 0
         if kind == 'CLCOLUMN':
             self.close_block(token)
         elif self.first is None:
@@ -117,12 +121,13 @@ class Formatter:
             self.start_line(token)
             self.line += token.value
         else:
-            self.line += self.space(token) + token.value
+            self.line += ('' if opens or closes else self.space(token)) + token.value
 
         if self.first is None:
             self.first = token
         self.brackets += (kind in OPENERS) - (kind in CLOSERS)
-        self.last, self.last_sign = token, sign
+        self.gives += opens - closes
+        self.last, self.last_sign, self.last_gives = token, sign, opens or closes
 
         if kind == 'OPCOLUMN':
             self.blocks.append(self.first.type)
@@ -154,6 +159,8 @@ class Formatter:
         if kind in ('SEMICOLON', 'COMMA', 'DOT', 'COLON') or kind in CLOSERS:
             return ''
         if last.type in OPENERS or last.type == 'DOT' or self.last_sign:
+            return ''
+        if self.last_gives and (last.type == 'LT_OP' or kind == 'OPPAR'):
             return ''
         if kind == 'OPPAR':
             return '' if last.type in CALLABLE else ' '

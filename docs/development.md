@@ -110,7 +110,7 @@ Each of these takes a `POST` with JSON:
 
 | Address | What it does |
 | --- | --- |
-| `/api/lexxer/execute/` | compile a program |
+| `/api/lexxer/compile/` | compile a program. `/execute/` is its old name |
 | `/api/lexxer/check/` | only look for errors and warnings |
 | `/api/lexxer/format/` | tidy the spacing |
 

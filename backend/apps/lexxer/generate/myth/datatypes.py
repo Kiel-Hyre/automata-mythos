@@ -47,6 +47,24 @@ class ArrayType(Type):
         return hash(('array', self.item))
 
 
+class QuestType(Type):
+    """A QUEST that a variable holds. In WebAssembly that is its place in the
+    table of the module. Place 0 is empty."""
+
+    def __init__(self, params, reward):
+        self.short = 'QUEST' if reward is NOTHING else f'QUEST<{reward}>'
+        super().__init__(f"{self.short}({', '.join(map(str, params))})")
+        self.params = params
+        self.reward = reward
+
+    def __eq__(self, other):
+        return isinstance(other, QuestType) and (
+            self.params == other.params and self.reward == other.reward)
+
+    def __hash__(self):
+        return hash(('quest', tuple(self.params), self.reward))
+
+
 class ChestType(Type):
     def __init__(self, chest, name):
         super().__init__(name)  # as messages show it

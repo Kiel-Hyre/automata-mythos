@@ -153,7 +153,8 @@ export default {
       warnings: [],
       tokens: [],
       wat: "",
-      mainName: "", // the file that Run started with
+      mainName: "", // the file that was compiled
+      willRun: false, // and should it run after that?
 
       formatting: false,
       notice: "",
@@ -218,7 +219,7 @@ export default {
       const others = this.files.filter(file => file !== this.file);
       return Object.fromEntries(others.map(({ name, code }) => [name, code]));
     },
-    /** Send a file to the server, to "execute", "check" or "format" it. */
+    /** Send a file to the server, to "compile", "check" or "format" it. */
     async ask(action, file = this.file) {
       const others = this.files.filter(
         other => other !== file && !other.isLibrary
@@ -306,33 +307,60 @@ export default {
 
     // Compiling and running
 
-    async execute() {
+    compile() {
+      return this.build(false);
+    },
+    run() {
+      return this.build(true);
+    },
+    /**
+     * Compile on the server, and then maybe run the result in this browser.
+     * The terminal shows the calls that do this, so keep those lines the same
+     * as the code: see ask() and runtime/mythos.mjs.
+     */
+    async build(willRun) {
       if (this.compiling) return;
       this.stop();
       this.clearResults();
       this.status = "compiling";
+      this.willRun = willRun;
       this.tab = TERMINAL;
       const main = this.fileToRun();
       const name = `${main.name}.myth`;
       this.mainName = main.name;
-      const { errors, warnings, data } = await this.ask("execute", main);
+      this.lines = [
+        { kind: "note", text: `Compiling ${name}` },
+        {
+          kind: "command",
+          text: "POST /api/lexxer/compile/",
+          detail: "sends your text to the compiler on the server"
+        }
+      ];
+      const { errors, warnings, data } = await this.ask("compile", main);
 
       this.errors = errors;
       this.warnings = warnings;
-      const steps = data ? data.steps : [];
-      this.lines = [
-        { kind: "note", text: `Compiling ${name}` },
-        ...steps.map(step => ({ kind: "step", ...step }))
-      ];
       if (data) {
+        this.lines.push(...data.steps.map(step => ({ kind: "step", ...step })));
         this.tokens = Object.freeze(data.lexical);
         this.wat = data.wat || "";
       }
       if (errors.length) return this.showErrors(errors);
-
-      this.lines.push({ kind: "note", text: `Running ${name}` });
+      if (!willRun) {
+        this.status = "compiled";
+        return;
+      }
 
       const wasm = Uint8Array.from(atob(data.wasm), char => char.charCodeAt(0));
+      this.lines.push(
+        { kind: "note", text: `Running ${name}` },
+        {
+          kind: "command",
+          text: "WebAssembly.instantiate(wasm, { mythos })",
+          detail: `loads those ${wasm.length} bytes in your browser`
+        },
+        { kind: "command", text: "exports.main()", detail: "starts OLYMPUS" }
+      );
       this.program = new Program(wasm, {
         onLines: lines => {
           this.lines = this.lines.concat(Object.freeze(lines));
@@ -359,10 +387,11 @@ export default {
       if (more) {
         shown.push({ kind: "error", text: `And ${more} more, see Problems` });
       }
-      this.lines = this.lines.concat(shown, {
-        kind: "note",
-        text: "Not run, because it didn't compile."
-      });
+      if (this.willRun) {
+        const text = "Not run, because it didn't compile.";
+        shown.push({ kind: "note", text });
+      }
+      this.lines = this.lines.concat(shown);
     },
     withLine({ file, line, message }) {
       if (!line) return message;
@@ -606,8 +635,8 @@ export default {
       const actions = {
         s: this.saveChanges,
         o: this.open,
-        r: this.execute,
-        Enter: this.execute
+        r: this.run,
+        Enter: this.run
       };
       const action =
         ctrlKey || metaKey

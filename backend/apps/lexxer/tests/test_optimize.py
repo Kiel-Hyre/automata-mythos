@@ -25,6 +25,15 @@ class OptimizeTests(RunTestCase):
             self.assertEqual(better, self.run_program(source, *inputs))
         return better
 
+    def test_a_held_quest_stays(self):
+        source = 'QUEST a() |<| ECHO("a"); |>| QUEST b() |<| ECHO("b"); |>| QUEST unused() |<| ECHO("c"); |>|' \
+            'CHEST Box |<| QUEST go = a; |>|' + olympus('Box box; box.go(); QUEST f = b; f();')
+        self.assertEqual(self.assertSame(source)['output'], ['a', 'b'])
+        wat = compile_source(source).wat
+        self.assertIn('(table 3 funcref)', wat)
+        self.assertNotIn('$unused', wat)
+        self.assertNotIn('funcref', compile_source(olympus('ECHO(1);')).wat)
+
     def test_values_that_are_known(self):
         for value, known in [
             ('2 * 3', 6), ('(1 + 2) * -4', -12), ('-7 / 2', -3), ('-7 % 3', -1), ('7 % -3', 1),

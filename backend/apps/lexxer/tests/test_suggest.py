@@ -59,12 +59,12 @@ class SuggestTests(unittest.TestCase):
         self.assertEqual(sorted(native), sorted(NATIVE))
         grammar = (Path(__file__).parents[1] / 'generate/myth/syn.py').read_text(encoding='utf-8')
         self.assertEqual(set(parentheses),
-            set(re.findall(r'(\w+) OPPAR', grammar)) - {'ID'})
+            set(re.findall(r'(\w+) OPPAR', grammar)) - {'ID', 'QUEST', 'gives'})
 
     def test_suggestions(self):
         self.assertSuggests({
-            'A': ['AND'],
-            'a': ['AND'],
+            'A': ['AND', 'AS'],
+            'a': ['AND', 'AS'],
             'C': ['CHEST', 'CHOP', 'CHRONO', 'CITY', 'CURSED',
                 'champion', 'cliff', 'climb', 'coins', 'cost', 'count'],
             'co': ['coins', 'cost', 'count'],
@@ -116,6 +116,31 @@ class SuggestTests(unittest.TestCase):
             [('hit', None), ('HOPE', None), ('Hero', None)])
         self.assertEqual(options('QUEST hit() |<| |>| OLYMPUS |<| hi'), [('hit', None)])
         self.assertEqual(options('OLYMPUS |<| x.h'), [])
+
+    def test_a_short_name(self):
+        program = 'SUMMON "gods" AS g; SUMMON "basics" AS b;\nOLYMPUS |<|\n  g.God zeus; '
+        self.assertSuggests({
+            'g.': ['God', 'zap', 'zeal'], 'g.z': ['zap', 'zeal'], 'g.God a': [], 'g': ['g', 'GEMINI', 'GOLD'],
+            'z': ['zeus'], 'zeus.': ['domain'], 'zeus.g': [], 'b.M': ['MEASURE'], 'b.SO': ['SORT'],
+        }, program)
+        self.assertSuggests({'': [], 'a': []}, 'SUMMON "gods" AS ')
+        help, measure, none = self.ask(*(['parameterHelp', program + typed, '', FILES]
+            for typed in ('g.zap(zeus, ', 'b.MEASURE(', 'zap(')))
+        self.assertEqual((help['parameters'], help['active']), (['God who', 'GOLD volts'], 1))
+        self.assertEqual((measure['parameters'], none), (['SONG or array'], None))
+
+    def test_held_quests(self):
+        program = PROGRAM.replace('OLYMPUS', '''CHEST Kit |<| QUEST tool = climb; |>|
+            QUEST go(QUEST<GOLD> how(GOLD volume, SONG tone), GOLD far) REWARD QUEST<GOLD>(GOLD vast) |<| |>|
+            OLYMPUS''') + 'QUEST yonder = rest; QUEST<QUEST<GOLD>(GOLD vain)> yes = go; Kit kit; '
+        self.assertSuggests({'y': ['yes', 'yonder'], 'v': ['VERDICT'], 'kit.': ['age', 'cunning', 'name', 'tool'],
+            'ho': ['how'], 'QUEST<GOLD> n': [], 'QUEST<GO': ['GOLD', 'go']}, program)
+        cases = {
+            'yonder(': [], 'kit.tool(': ['Hero champion', 'GOLD cliff[]'], 'how(': ['GOLD volume', 'SONG tone'],
+            'yes(': ['QUEST<GOLD> how(GOLD volume, SONG tone)', 'GOLD far'], 'tool(': None,
+            'QUEST<GOLD> how(': None}
+        answers = self.ask(*(['parameterHelp', program + typed, '', FILES] for typed in cases))
+        self.assertEqual([answer and answer['parameters'] for answer in answers], list(cases.values()))
 
     def test_where_a_summon_goes(self):
         cases = {

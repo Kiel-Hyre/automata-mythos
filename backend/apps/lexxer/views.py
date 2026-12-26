@@ -67,7 +67,7 @@ class SourceView(APIView):
         raise NotImplementedError
 
 
-class LexxerExecuteView(SourceView):
+class LexxerCompileView(SourceView):
     """
     Compiles a program. The browser is what runs it, so nothing a visitor
     writes is ever executed on the server.

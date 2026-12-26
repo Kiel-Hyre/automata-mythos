@@ -3,6 +3,7 @@
 
 export const WORDS = {
   AND: "both are BLESSED",
+  AS: "a short name for that file",
   BESTOW: "give a value back from a QUEST",
   BLESSED: "yes, or true",
   CHEST: "your own type",
@@ -24,6 +25,7 @@ export const WORDS = {
   OFFER: "read an answer",
   OLYMPUS: "where the program starts",
   OR: "one of them is BLESSED",
+  ORACLE: "tells the type of a value",
   PANDORA: "a value that never changes",
   PAST: "where a CHRONO starts",
   PROPHECY: "repeat while BLESSED",
@@ -78,14 +80,22 @@ export const PARENTHESES = {
   SILVER: ["SONG or number", "Changes it into a number with decimals."],
   SONG: ["any value", "Changes it into text."],
   FATE: ["SONG", "Changes the text BLESSED or CURSED into a FATE."],
-  GEMINI: ["CHEST or array", "Makes a full copy of it, with everything inside."]
+  GEMINI: [
+    "CHEST or array",
+    "Makes a full copy of it, with everything inside."
+  ],
+  ORACLE: ["any value", 'Its type as a SONG, like "GOLD".']
 };
 
 const TYPES = ["GOLD", "SILVER", "SONG", "FATE"];
 const STRING_OR_COMMENT = /"(?:[^"\\\n]|\\.)*"?|\?\?.*/g;
 const CHEST = /\bCHEST\s+(\w+)\s*\|<\|([^|]*)(?:\|>\|)?/g;
-const SUMMON = /\bSUMMON\s+"([^"\n]*)"/g;
-const QUEST = /((?:^[ \t]*\?\?.*\n)*)[ \t]*\bQUEST\s+(\w+)\s*\(([^()]*)\)/gm;
+const SUMMON = /\bSUMMON\s+"([^"\n]*)"(?:\s+AS\s+(\w+))?/g;
+// A parameter that is a QUEST has its own ( ) in there
+const QUEST = /((?:^[ \t]*\?\?.*\n)*)[ \t]*\bQUEST\s+(\w+)\s*\(((?:[^()]|\([^()]*\))*)\)/gm;
+const PARAMETER = /(?:[^(),]|\([^()]*\))+/g;
+// QUEST yow = x; but not QUEST yow = x(1);
+const KEPT = /\bQUEST\s+(\w+)\s*=\s*(\w+(?:\.\w+)?)\s*(?=[;,])/g;
 
 const all = (pattern, text) => [...text.matchAll(pattern)];
 
@@ -97,11 +107,15 @@ const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const mask = source =>
   source.replace(STRING_OR_COMMENT, match => " ".repeat(match.length));
 
+/** Every SUMMON of a program, with the short name when it has an AS. */
+const summonsIn = source =>
+  all(SUMMON, source.replace(/\?\?.*/g, "")).map(([, name, alias]) => ({
+    name: name.replace(/\.myth$/, ""),
+    alias
+  }));
+
 /** The names of the files that a program asks for. */
-export const summonedBy = source =>
-  all(SUMMON, source.replace(/\?\?.*/g, "")).map(([, name]) =>
-    name.replace(/\.myth$/, "")
-  );
+export const summonedBy = source => summonsIn(source).map(({ name }) => name);
 
 export const hasOlympus = source => /\bOLYMPUS\b/.test(mask(source));
 
@@ -125,19 +139,33 @@ export function mainFile(front, files) {
   return main ?? front;
 }
 
+/** Replace until there is nothing left to replace, for brackets in brackets. */
+function replaceAll(text, pattern, replacement) {
+  const next = text.replace(pattern, replacement);
+  return next === text ? text : replaceAll(next, pattern, replacement);
+}
+
+/** QUEST add instead of QUEST<GOLD> add, because the name is what matters. */
+const withoutGives = code => replaceAll(code, /\bQUEST\s*<[^<>;|]*>/g, "QUEST");
+
+/** Without anything between brackets. */
+const flatten = code =>
+  replaceAll(code, /\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}/g, "");
+
 /** The names that a statement like GOLD a[2] = {1, 2}, b declares. */
 function declaredBy(statement, types) {
-  let flat = statement;
-  let before;
-  do {
-    before = flat;
-    flat = flat.replace(/\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}/g, "");
-  } while (flat !== before);
   const [, type, names] =
-    flat.match(/^\s*(?:PANDORA\s+)?(\w+)\s+(\w[^]*)$/) || [];
+    flatten(statement).match(
+      /^\s*(?:PANDORA\s+)?(\w+(?:\.\w+)?)\s+(\w[^]*)$/
+    ) || [];
   if (!types.includes(type)) return [];
   return names.split(",").flatMap(name => name.match(/\w+/) || []);
 }
+
+const parametersIn = inside =>
+  all(PARAMETER, inside)
+    .map(([parameter]) => parameter.trim().replace(/\s+/g, " "))
+    .filter(Boolean);
 
 /** Every QUEST: {name: {parameters, detail}}. The comment above it is its detail. */
 function questsIn(source) {
@@ -149,11 +177,17 @@ function questsIn(source) {
   )) {
     // Not one that is only mentioned in a comment
     if (code.indexOf("QUEST", index) >= index + match.length) continue;
+    const parameters = parametersIn(inside);
+    for (const parameter of parameters) {
+      // One that is a QUEST can be called too
+      const [, held, its] =
+        withoutGives(parameter).match(/^QUEST (\w+) ?\(([^()]*)\)/) || [];
+      if (held && !quests[held]) {
+        quests[held] = { parameters: parametersIn(its), detail: "" };
+      }
+    }
     quests[name] = {
-      parameters: inside
-        .split(",")
-        .map(parameter => parameter.trim().replace(/\s+/g, " "))
-        .filter(Boolean),
+      parameters,
       detail: comment
         .split("\n")
         .map(line => line.replace(/^\s*\?\?\s*/, ""))
@@ -166,11 +200,11 @@ function questsIn(source) {
 
 /** What one file declares outside its OLYMPUS, or everything in it. */
 function declarationsIn(source, outsideOnly, knownTypes = []) {
-  let code = mask(source);
+  let code = withoutGives(mask(source));
   if (outsideOnly) code = code.split(/\bOLYMPUS\b/)[0];
   const chests = all(CHEST, code);
   const own = chests.map(([, name]) => name);
-  const types = [...TYPES, ...own, ...knownTypes];
+  const types = [...TYPES, "QUEST", ...own, ...knownTypes];
   const names = empty();
   const fields = empty();
 
@@ -203,12 +237,46 @@ function declarationsIn(source, outsideOnly, knownTypes = []) {
     for (const name of declaredBy(statement, types)) names[name] = "variable";
   }
   if (!outsideOnly) {
-    // Parameters and the names of loops
+    // Parameters and the names of loops, not those of a QUEST in a parameter
     const inside = new RegExp(`[(,]\\s*(?:${types.join("|")})\\s+(\\w+)`, "g");
-    for (const [, name] of all(inside, rest)) names[name] = "variable";
+    const flat = replaceAll(
+      rest,
+      /([(,]\s*QUEST\s+\w+|\bREWARD\s+QUEST)\s*\([^()]*\)/g,
+      "$1"
+    );
+    for (const [, name] of all(inside, flat)) names[name] = "variable";
   }
-  for (const [, name] of all(/\bQUEST\s+(\w+)/g, code)) names[name] = "QUEST";
+  const outside = outsideOnly ? flatten(rest) : rest;
+  for (const [, name] of all(/\bQUEST\s+(\w+)/g, outside)) {
+    names[name] = "QUEST";
+  }
   return { names, fields, types: own };
+}
+
+/** Add the QUESTs that a variable or a field holds: QUEST<GOLD> yow = x; */
+function addKept(source, found) {
+  const code = withoutGives(mask(source));
+  const add = (part, quests) => {
+    for (const [, name, other] of all(KEPT, part)) {
+      const kept = found.quests[other];
+      if (kept) quests[name] = kept;
+    }
+  };
+  add(code.replace(CHEST, " "), found.quests);
+  for (const [, , body] of all(CHEST, code)) add(body, found.fieldQuests);
+}
+
+/** What other files get from this one. */
+function offeredBy(name, files) {
+  const offered = declarationsIn(files[name], true);
+  offered.quests = questsIn(files[name]);
+  offered.fieldQuests = empty();
+  addKept(files[name], offered);
+  if (name === "basics") {
+    Object.assign(offered.quests, NATIVE);
+    for (const word of Object.keys(NATIVE)) offered.names[word] = "QUEST";
+  }
+  return offered;
 }
 
 /** Everything a program can use, with what it gets from other files. */
@@ -216,24 +284,29 @@ function everythingIn(source, files) {
   const found = {
     names: empty(),
     fields: empty(),
-    quests: empty(),
+    quests: empty(), // also those behind a short name, like a.hit
+    fieldQuests: empty(),
+    aliases: empty(), // the names behind each short name
     types: [...TYPES]
   };
-  for (const name of new Set(summonedBy(source))) {
+  for (const { name, alias } of summonsIn(source)) {
     if (!has(files, name)) continue;
-    const { names, fields, types } = declarationsIn(files[name], true);
+    const { names, fields, types, quests, fieldQuests } = offeredBy(
+      name,
+      files
+    );
+    const start = alias ? `${alias}.` : "";
+    const target = alias ? (found.aliases[alias] = empty()) : found.names;
+    if (alias) found.names[alias] = `short for ${name}.myth`;
     for (const [word, kind] of Object.entries(names)) {
-      found.names[word] = `${kind} in ${name}`;
+      target[word] = `${kind} in ${name}`;
+    }
+    for (const [word, quest] of Object.entries(quests)) {
+      found.quests[start + word] = quest;
     }
     Object.assign(found.fields, fields);
-    Object.assign(found.quests, questsIn(files[name]));
-    found.types.push(...types);
-    if (name === "basics") {
-      Object.assign(found.quests, NATIVE);
-      for (const word of Object.keys(NATIVE)) {
-        found.names[word] = "QUEST in basics";
-      }
-    }
+    Object.assign(found.fieldQuests, fieldQuests);
+    found.types.push(...types.map(type => start + type));
   }
   const { names, fields, types } = declarationsIn(source, false, found.types);
   for (const [word, kind] of Object.entries(names)) {
@@ -241,6 +314,7 @@ function everythingIn(source, files) {
   }
   Object.assign(found.fields, fields);
   Object.assign(found.quests, questsIn(source));
+  addKept(source, found);
   found.types.push(...types);
   return found;
 }
@@ -261,10 +335,7 @@ function notSummoned(source, files) {
 /** What is in those files. Picking one of these also writes the SUMMON. */
 function fromOtherFiles(typed, source, files, known) {
   return notSummoned(source, files).flatMap(summon => {
-    const { names } = declarationsIn(files[summon], true);
-    if (summon === "basics") {
-      for (const word of Object.keys(NATIVE)) names[word] = "QUEST";
-    }
+    const { names } = offeredBy(summon, files);
     return Object.keys(names)
       .filter(text => !(text in known))
       .filter(text => text.toLowerCase().startsWith(typed.toLowerCase()))
@@ -314,14 +385,19 @@ export function suggest(before, after, files = {}) {
 
   // Leave out the word itself, it isn't finished yet
   const source = `${start} ${after.replace(/^\w*/, "")}`;
-  const { names, fields, types } = everythingIn(source, files);
+  const { names, fields, types, aliases } = everythingIn(source, files);
   const code = mask(line.slice(0, line.length - typed.length)).trimEnd();
   if (code.endsWith(".")) {
     const isNumber = /(?:^|\W)\d+\.$/.test(code);
-    return isNumber ? nothing : { typed, options: startingWith(typed, fields) };
+    if (isNumber) return nothing;
+    const [, alias] = code.match(/(?:^|[^\w.])(\w+)\s*\.$/) || [];
+    const behind = aliases[alias] || fields;
+    return { typed, options: startingWith(typed, behind) };
   }
   // Someone is making up a new name here
-  const isNew = new RegExp(`\\b(?:${types.join("|")}|CHEST|QUEST)$`).test(code);
+  const isNew = new RegExp(`\\b(?:${types.join("|")}|CHEST|QUEST|AS)$`).test(
+    withoutGives(code)
+  );
   if (isNew || !typed) return nothing;
   const known = { ...names, ...WORDS };
   return {
@@ -361,15 +437,20 @@ export function parameterHelp(before, after, files = {}) {
     else if (character === ";" || character === "|") return null;
   }
   if (open < 0 || code[open] !== "(") return null;
-  const [, spaceBefore, name] =
-    code.slice(0, open).match(/(QUEST\s+)?(\w+)\s*$/) || [];
-  if (!name || spaceBefore) return null;
+  const [, isDeclared, base, name] =
+    withoutGives(code.slice(0, open)).match(
+      /(QUEST\s+)?(?:(\w+)\s*\.\s*)?(\w+)\s*$/
+    ) || [];
+  if (!name || isDeclared) return null;
   const start = code.slice(0, open).lastIndexOf(name);
 
-  if (has(PARENTHESES, name)) {
+  if (!base && has(PARENTHESES, name)) {
     const [parameter, detail] = PARENTHESES[name];
     return { name, parameters: [parameter], active: 0, detail, start };
   }
-  const { quests } = everythingIn(`${before} ${after}`, files);
-  return quests[name] ? { name, ...quests[name], active, start } : null;
+  const { quests, fieldQuests } = everythingIn(`${before} ${after}`, files);
+  const quest = base
+    ? quests[`${base}.${name}`] || fieldQuests[name]
+    : quests[name];
+  return quest ? { name, ...quest, active, start } : null;
 }

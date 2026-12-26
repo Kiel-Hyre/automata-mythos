@@ -113,12 +113,16 @@ class SummonTests(RunTestCase):
             'b': 'CHEST Hero |<| GOLD hp; |>| GOLD total; QUEST hit() |<| |>| GOLD one;'
                  'QUEST make() REWARD Hero |<| Hero h; BESTOW h; |>| QUEST LEAST() |<| |>|',
             'c': 'SUMMON "a"; QUEST start() |<| Hero h; hit(h); |>|'}
-        both = "is in a.myth and in b.myth, so it could mean both. Give one of them another name"
+        both = "is in a.myth and in b.myth, so it could mean both. Give one of the files a short name, " \
+            'like SUMMON "a" AS a; and write a.'
         two = 'SUMMON "a"; SUMMON "b";'
         self.assertErrors(two + olympus('make();'), files=files)
         self.assertErrors(two + olympus('hit();\nECHO(total);\nHero h; h.hp = "";\none();'),
-            ('main', 2, "'hit' " + both), ('main', 3, "'total' " + both), ('main', 4, "'Hero' " + both),
-            ('main', 5, "'one' " + both), files=files)
+            ('main', 2, "'hit' " + both + 'hit'), ('main', 3, "'total' " + both + 'total'),
+            ('main', 4, "'Hero' " + both + 'Hero'), ('main', 5, "'one' " + both + 'one'), files=files)
+        # What that message says to do has to work
+        self.assertErrors('SUMMON "a" AS a; SUMMON "b";' + olympus('hit(); a.hit(NONE); a.one(); Hero h; h.hp = a.total;'),
+            files=files)
         self.assertErrors('SUMMON "c"; SUMMON "b";' + olympus('start(); hit();'), files=files)
         self.assertErrors('SUMMON "basics"; SUMMON "b";' + olympus('ECHO(LEAST(1, 2));'),
             ('main', 2, "'LEAST' is in b.myth and in basics.myth"), files=files)
@@ -127,6 +131,45 @@ class SummonTests(RunTestCase):
         # Two types with one name are still two types
         self.assertErrors('SUMMON "b"; CHEST Hero |<| |>|\nQUEST go(Hero hero) |<| |>|' + olympus('go(make());'),
             ('main', 3, "'hero' of go needs Hero (main.myth) but got Hero (b.myth)"), files=files)
+
+    def test_a_short_name(self):
+        self.assertPrints(olympus('''
+            h.Hero hero;
+            h.Hero both[] = {hero, hero};
+            h.hurt(both[1], 2);
+            ECHO(hero.hp + " " + w.MIGHT + h.START);
+            QUEST hurt = h.hurt;
+            hurt(hero, 5);
+            ECHO(hero.hp);''').replace('OLYMPUS', 'SUMMON "heroes" AS h; SUMMON "weapons.myth" AS w; OLYMPUS'),
+            '25 550', '5', files=FILES)
+        self.assertPrints('''SUMMON "basics" AS b; SUMMON "heroes" AS h;
+            QUEST best(h.Hero a, GOLD list[]) REWARD h.Hero |<| a.hp = b.GREATEST(b.TOTAL(list), 1); BESTOW a; |>|
+            h.Hero first; CHEST Team |<| h.Hero one; QUEST<h.Hero> choose = best; |>|''' + olympus('''
+            GOLD list[] = {3, 1, 2}; b.SORT(list); Team t; ECHO(t.choose(first, list).hp + b.MEASURE("abc") + list[0]);
+            HERMES (h.Hero hero IN {first}[0]) |<| |>|''').replace(
+            'HERMES (h.Hero hero IN {first}[0]) |<| |>|', ''), '10', files=FILES)
+
+    def test_mistakes_with_a_short_name(self):
+        short = 'SUMMON "heroes" AS h;'
+        for body, *expected in [
+            ('hurt(NONE, 1);\nHero x;\nECHO(START);', ('main', 2, "'hurt' is in heroes.myth, so write h.hurt"),
+                ('main', 3, 'so write h.Hero'), ('main', 4, 'so write h.START')),
+            ('h.hurtt(NONE, 1);\nh.Heroo x;', ('main', 2, "There is no 'hurtt' in heroes.myth. Did you mean 'hurt'?"),
+                ('main', 3, "There is no 'Heroo' in heroes.myth. Did you mean 'Hero'?")),
+            ('ECHO(h.MIGHT);', ('main', 2, "There is no 'MIGHT' in heroes.myth")),
+            ('GOLD h;', ('main', 2, "'h' already stands for heroes.myth")),
+            ('ECHO(h);', ('main', 2, "'h' stands for the file heroes.myth")),
+            ('GOLD h.x = 1;', ('main', 2, "can't have a dot in it")),
+            ('h.START = 1;', ('main', 2, "'h.START' is a PANDORA")),
+        ]:
+            with self.subTest(body):
+                self.assertErrors(short + olympus(body), *expected)
+        self.assertErrors(short + '\nSUMMON "weapons" AS h;' + olympus(''),
+            ('main', 2, "'h' already stands for heroes.myth"))
+        self.assertErrors(short + '\nQUEST h() |<| |>|' + olympus(''),
+            ('main', 2, "'h' already stands for heroes.myth"))
+        # One file can be there in both ways, and a field can have any name
+        self.assertErrors(short + 'SUMMON "heroes"; CHEST P |<| Hero h; |>|' + olympus('P p; p.h.hp = h.START + START;'))
 
     def test_names_that_are_taken(self):
         self.assertErrors('GOLD hero;\nQUEST hero() |<| |>|\nCHEST hero |<| |>|' + olympus(''),
@@ -149,6 +192,9 @@ class SummonTests(RunTestCase):
             ('main', 2, "'SORT' hides the one in basics.myth. Give one of them another name")])
         self.assertEqual(warnings('SUMMON "heroes"; SUMMON "heroes";' + olympus('ECHO(START);')),
             [('main', 1, 'heroes.myth is already summoned')])
+        self.assertEqual(warnings('SUMMON "heroes" AS h;' + olympus('GOLD START = 1; ECHO(START);')),
+            [('main', 1, 'Nothing from heroes.myth is used')])
+        self.assertEqual(warnings('SUMMON "heroes" AS h;' + olympus('ECHO(h.START);')), [])
 
 
 class BasicsTests(RunTestCase):

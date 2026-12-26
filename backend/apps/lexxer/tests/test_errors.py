@@ -52,6 +52,19 @@ class SyntaxErrorTests(ErrorTestCase):
     def test_the_grammar_has_no_conflicts(self):
         self.assertEqual(_syntax.grammar_problems, '')
 
+    def test_held_quests(self):
+        for source, *error in [
+            ('QUEST<GOLD> f(GOLD a) REWARD GOLD |<| BESTOW a; |>|', 1, 13, 'like QUEST f() REWARD GOLD'),
+            ('QUEST f(QUEST g(GOLD a) REWARD GOLD) |<| |>|', 1, 25, 'like QUEST<GOLD> how(GOLD n)'),
+            ('QUEST f(QUEST<GOLD> g) |<| |>|', 1, 22, "Say what 'g' takes between ( ), like g(GOLD n)"),
+        ]:
+            with self.subTest(source):
+                self.assertErrors(source + olympus(''), tuple(error))
+        self.assertBodyErrors([
+            ('f()();', (2, 4, 'Only a name can be called')),
+            ('QUEST f(GOLD a) |<| |>|', (2, 1, 'A QUEST must be written before OLYMPUS')),
+        ])
+
     def test_missing_punctuation_does_not_hide_later_errors(self):
         self.assertBodyErrors([
             ('GOLD x = 5\nECHO(x)\nx = 1;',
@@ -266,6 +279,45 @@ class SemanticErrorTests(ErrorTestCase):
             with self.subTest(body):
                 self.assertErrors(olympus(f'PROPHECY (1 > 2) |<| HYDRA (1) |<| {body} |>| |>|'))
         self.assertErrors('QUEST f() |<| HYDRA (1) |<| HEAD (1): BESTOW; |>| |>|\n' + olympus('f();'))
+
+    def test_held_quests(self):
+        quests = 'QUEST x() |<| |>| QUEST one(GOLD a) REWARD GOLD |<| BESTOW a; |>| ' \
+            'QUEST two(GOLD a, GOLD b) REWARD GOLD |<| BESTOW a; |>| QUEST run(QUEST<GOLD> how(GOLD a)) |<| |>| '
+        for body, *expected in [
+            ('QUEST<GOLD> f = one; f = NONE;', (2, 26, 'Only a CHEST can be NONE')),
+            ('QUEST f = one;', (2, 7, 'This gets a QUEST<GOLD>(GOLD), so write QUEST<GOLD> f')),
+            ('QUEST<SONG> f = one;', (2, 13, 'so write QUEST<GOLD> f')),
+            ('QUEST<GOLD> f = x;', (2, 13, 'This gets a QUEST(), so write QUEST f')),
+            ('QUEST<GOLD> f = one(1);', (2, 17, 'f needs a QUEST but got GOLD. Leave the ( ) out')),
+            ('QUEST<GOLD> f;', (2, 13, 'like QUEST<GOLD> f = other;')),
+            ('QUEST f[2];', (2, 7, "An array can't hold a QUEST")),
+            ('QUEST<GOLD> f = one; f = two;',
+                (2, 26, 'f needs QUEST<GOLD>(GOLD) but got QUEST<GOLD>(GOLD, GOLD)')),
+            ('QUEST<GOLD> f = one; f(1, 2); f("");', (2, 22, 'f takes 1 value but got 2'),
+                (2, 33, 'Value 1 of f needs GOLD but got SONG')),
+            ('run(two);', (2, 5, "'how' of run needs QUEST<GOLD>(GOLD) but got QUEST<GOLD>(GOLD, GOLD)")),
+            ('run(one(1));', (2, 5, 'Leave the ( ) out to use the QUEST itself')),
+            ('GOLD a = one; QUEST<GOLD> f = one; GOLD b = f;', (2, 10, "'one' is a QUEST. Call it with one(...)"),
+                (2, 45, 'Call it with f(...)')),
+            ('QUEST f = x; ECHO(f);', (2, 19, "ECHO can't show QUEST()")),
+            ('QUEST f = x; TRIAL (f == f) |<| |>|', (2, 23, "== doesn't work between QUEST() and QUEST()")),
+            ('PANDORA QUEST f = x; f = x;', (2, 22, "'f' is a PANDORA")),
+            ('GOLD n; n(); QUEST f = nothing;', (2, 9, "'n' is not a QUEST"), (2, 24, "'nothing' is not declared")),
+        ]:
+            with self.subTest(body):
+                self.assertErrors(quests + olympus(body), *expected)
+        self.assertErrors(quests + 'CHEST A |<|\nQUEST<GOLD> f = one;\nQUEST<GOLD> g = one(1);\nQUEST h; |>|'
+            + olympus('A a;\na.f = two;\na.f("");\na.z();'),
+            (3, 17, 'In a CHEST this has to be the name of a QUEST, like QUEST<GOLD> g = other;'),
+            (4, 7, 'Say which QUEST this is'), (6, 7, 'a.f needs QUEST<GOLD>(GOLD)'),
+            (7, 5, 'Value 1 of a.f needs GOLD but got SONG'), (8, 3, "A has no field named 'z'"))
+        self.assertErrors('SUMMON "basics"; ' + olympus('QUEST<GOLD> f = MEASURE;'),
+            (2, 17, 'MEASURE is built into Mythos, so it can only be called'))
+        self.assertErrors(quests + olympus('ECHO(ORACLE(x()));\nECHO(ORACLE(y));\nGOLD a = ORACLE(1);'),
+            (2, 13, 'x has no REWARD'), (3, 13, "'y' is not declared"), (4, 10, 'a needs GOLD but got SONG'))
+        # The QUEST changes what it gets, also when it is run under another name
+        self.assertErrors('PANDORA GOLD LIST[] = {1};\nQUEST clear(GOLD a[]) |<| a[0] = 0; |>|\n'
+            + olympus('QUEST f = clear;\nf(LIST);'), (5, 3, "'LIST' is a PANDORA and can't be changed"))
 
     def test_words_in_the_wrong_place(self):
         self.assertBodyErrors([

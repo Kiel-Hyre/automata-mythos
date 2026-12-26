@@ -32,10 +32,23 @@
         text
         class="menu-button"
         title="Tidy the spacing (Shift+Alt+F)"
+        aria-label="Format"
         :loading="formatting"
         @click="format"
       >
-        Format
+        <v-icon size="13" class="only-narrow">fa-align-left</v-icon>
+        <span class="only-wide">Format</span>
+      </v-btn>
+      <v-btn
+        outlined
+        class="menu-button"
+        title="Compile without running"
+        aria-label="Compile"
+        :loading="compiling && !willRun"
+        @click="compile"
+      >
+        <v-icon size="13" class="only-narrow">fa-hammer</v-icon>
+        <span class="only-wide">Compile</span>
       </v-btn>
       <v-btn
         v-if="running"
@@ -56,8 +69,8 @@
         depressed
         light
         title="Compile and run (Ctrl+Enter)"
-        :loading="compiling"
-        @click="execute"
+        :loading="compiling && willRun"
+        @click="run"
       >
         <v-icon left size="12">fa-play</v-icon>Run
       </v-btn>
@@ -341,6 +354,9 @@
   padding: 0 10px !important;
   min-width: 0 !important;
 }
+.only-narrow {
+  display: none;
+}
 .run {
   width: 84px;
   margin-left: 4px;
@@ -501,6 +517,12 @@ main.panes {
   }
   .run {
     width: 76px;
+  }
+  .only-narrow {
+    display: inline-flex;
+  }
+  .only-wide {
+    display: none;
   }
   .pane-bar .position {
     display: none;

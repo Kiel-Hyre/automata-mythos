@@ -32,9 +32,26 @@ want to keep.
 
 ## Run
 
-**Run** compiles the file you are looking at. If it has no `OLYMPUS`, the
-program that summons it runs instead. The terminal shows each
+**Run** compiles the file you are looking at and then runs it. If it has no
+`OLYMPUS`, the program that summons it runs instead. The terminal shows each
 [step of the compiler](compiler.md), and then what the program does.
+
+**Compile** only does the first half. Use it to see if a program is right, or to
+look at its tokens and its WebAssembly.
+
+The blue lines in the terminal are the calls that the page makes:
+
+| Call | What it does |
+| --- | --- |
+| `POST /api/lexxer/compile/` | sends your text to the server, which compiles it |
+| `WebAssembly.instantiate(wasm, { mythos })` | loads the compiled program in your browser |
+| `exports.main()` | starts your `OLYMPUS` |
+
+If you have Mythos itself on your computer, a command can compile a file too:
+
+```
+python manage.py myth examples/hello.myth
+```
 
 When a program asks for something with `OFFER`, type your answer below its
 output and press Enter. **Stop** ends a program that is still running.

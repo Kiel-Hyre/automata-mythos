@@ -40,7 +40,9 @@ combines them into one automaton. PLY itself is in `generate/ply/`.
 
 When there is a `SUMMON` at the top, the **Summoner** in `compiler.py` looks for
 that file among the other files of the project and in `library/`. It cuts them
-into tokens too, and stops when files need each other in a circle.
+into tokens too, and stops when files need each other in a circle. After
+`SUMMON "arena" AS a;` the parser gets `a.hit` as one name, so it fits wherever
+a name does.
 
 ## 2. Parser: `syn.py`
 
@@ -116,6 +118,12 @@ python manage.py myth examples/fizzbuzz.myth --wat
 | `SILVER` | `f64` |
 | `FATE` | `i32`, 0 or 1 |
 | `SONG`, array, `CHEST` | `i32`, an address in memory |
+| a variable that holds a `QUEST` | `i32`, a place in the table of quests |
+
+`add(2, 3)` becomes a `call` when `add` is a quest. When it is a variable that
+holds one, the program has to look up which quest that is. Every quest that is
+used like that gets a place in a table, and `call_indirect` runs the one at that
+place.
 
 `wasm.py` writes the result in two ways: the binary format that browsers load,
 and the text format for people. It leaves out every function the program doesn't

@@ -113,6 +113,21 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(self.tidy(MESSY), TIDY)
         self.assertEqual(self.tidy(TIDY), TIDY)
 
+    def test_held_quests(self):
+        self.assertEqual(self.tidy('SUMMON "a"AS  b;QUEST f( QUEST < GOLD [ ] > g ( GOLD n ) ,GOLD a)'
+            'REWARD QUEST<QUEST <GOLD>( ) >( GOLD n)|<|TRIAL(a<2 AND 3>(a))|<||>||>|OLYMPUS|<|b . f ( );QUEST f=b.g;|>|'),
+            '''\
+SUMMON "a" AS b;
+QUEST f(QUEST<GOLD[]> g(GOLD n), GOLD a) REWARD QUEST<QUEST<GOLD>()>(GOLD n) |<|
+  TRIAL (a < 2 AND 3 > (a)) |<| |>|
+|>|
+
+OLYMPUS |<|
+  b.f();
+  QUEST f = b.g;
+|>|
+''')
+
     def test_examples_are_tidy(self):
         for path in EXAMPLES.glob('*.myth'):
             with self.subTest(path.stem):

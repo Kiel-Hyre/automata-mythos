@@ -41,6 +41,7 @@ FAILURES = {
     'SILVER_OVERFLOW': 13,
     'NO_ANSWER': 14,
     'TOO_DEEP': 15,
+    'NO_QUEST': 16,
 }
 
 IMPORTS = '''

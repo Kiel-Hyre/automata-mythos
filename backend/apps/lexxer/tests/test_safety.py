@@ -10,6 +10,18 @@ BIGGEST = 9223372036854775807
 SMALLEST = '-9223372036854775807 - 1'
 
 
+class HeldQuestTests(RunTestCase):
+
+    def test_a_quest_that_is_not_there_yet(self):
+        self.assertFails('''QUEST early() REWARD GOLD |<|
+            BESTOW go();
+            |>|
+            GOLD a = early();
+            QUEST<GOLD> go = zero;
+            QUEST zero() REWARD GOLD |<| BESTOW 0; |>|''' + olympus('ECHO(a);'),
+            'there is no QUEST in it yet', 2)
+
+
 class NumberTests(RunTestCase):
 
     def test_gold_that_does_not_fit(self):

@@ -36,6 +36,12 @@ class LintTests(unittest.TestCase):
         self.assertWarnings('CHEST A |<| A a = NONE; |>|\nCHEST B |<| GOLD x; |>|\n' + olympus('B b; ECHO(b.x);'),
             (1, 7, "'A' is never used"))
 
+    def test_held_quests(self):
+        quests = 'QUEST x() |<| |>|\nQUEST y() |<| |>|\n'
+        self.assertWarnings(quests + olympus('QUEST f = x; f();'), (2, 7, "'y' is never called"))
+        self.assertWarnings(quests + olympus('QUEST f = x; y();'), (4, 7, "'f' is never used"))
+        self.assertWarnings(quests + 'CHEST A |<| QUEST f = x; QUEST g = y; |>|' + olympus('A a; a.f();'))
+
     def test_hidden_names(self):
         self.assertWarnings('GOLD x = 1;\n' + olympus('ECHO(x); GOLD x = 2; ECHO(x);'),
             (3, 15, "'x' hides the one from line 1"))

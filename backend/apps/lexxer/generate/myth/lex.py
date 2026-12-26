@@ -8,6 +8,7 @@ from backend.apps.lexxer.generate.ply import lex
 from .errors import LEXICAL, MythError
 
 reserved_words = {
+    "AS": 'AS',
     'AND': 'AND_OP', # operator
     "BESTOW": 'BESTOW',
     "CHEST": 'CHEST',
@@ -28,6 +29,7 @@ reserved_words = {
     "OFFER": 'OFFER',
     "OLYMPUS": 'OLYMPUS',
     "OR": 'OR_OP', # operator
+    "ORACLE": 'ORACLE',
     "PANDORA": 'PANDORA',
     "PAST": 'PAST',
     "PROPHECY": 'PROPHECY',

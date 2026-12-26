@@ -11,10 +11,12 @@ Everything Mythos can do, with short examples. If you are new, start with the
 - [Choosing: TRIAL and HYDRA](#choosing-trial-and-hydra)
 - [Repeating: CHRONO, HERMES and PROPHECY](#repeating-chrono-hermes-and-prophecy)
 - [QUEST: functions](#quest-functions)
+- [A QUEST in a variable](#a-quest-in-a-variable)
 - [Arrays](#arrays)
 - [CHEST: your own types](#chest-your-own-types)
 - [GEMINI: a full copy](#gemini-a-full-copy)
 - [From one type to another](#from-one-type-to-another)
+- [ORACLE: which type is it?](#oracle-which-type-is-it)
 - [SUMMON: several files](#summon-several-files)
 - [The basics](#the-basics)
 - [Safety nets](#safety-nets)
@@ -227,6 +229,79 @@ OLYMPUS |<|
   are shared, so changes the quest makes to them are still there afterwards.
   Give it a [`GEMINI`](#gemini-a-full-copy) to keep yours as it is.
 
+## A QUEST in a variable
+
+A variable can hold a `QUEST`. Leave out the `( )` to mean the quest itself,
+instead of running it.
+
+```mythos
+QUEST greet() |<|
+  ECHO("Hello!");
+|>|
+
+QUEST plus(GOLD a, GOLD b) REWARD GOLD |<|
+  BESTOW a + b;
+|>|
+
+OLYMPUS |<|
+  QUEST hello = greet;
+  hello();                   ?? Hello!
+
+  QUEST<GOLD> add = plus;
+  ECHO(add(2, 3));           ?? 5
+|>|
+```
+
+- Between `< >` is what the quest gives back, so it has to be the same as its
+  `REWARD`. Leave it out for a quest without a `REWARD`.
+- It takes the same values as the quest you put in. Later you can put in another
+  one that takes and gives back the same types.
+- There is always a quest in it. It can't be empty or `NONE`.
+
+A `CHEST` can keep quests together, like an object with methods:
+
+```mythos
+QUEST plus(GOLD a, GOLD b) REWARD GOLD |<| BESTOW a + b; |>|
+QUEST times(GOLD a, GOLD b) REWARD GOLD |<| BESTOW a * b; |>|
+
+CHEST Maths |<|
+  QUEST<GOLD> add = plus;
+  QUEST<GOLD> multiply = times;
+|>|
+
+OLYMPUS |<|
+  Maths math;
+  ECHO(math.add(2, 3));      ?? 5
+  ECHO(math.multiply(2, 3)); ?? 6
+|>|
+```
+
+A quest can also get another quest. Then say what that one takes too:
+
+```mythos
+QUEST double(GOLD n) REWARD GOLD |<|
+  BESTOW n * 2;
+|>|
+
+QUEST change(GOLD list[], QUEST<GOLD> how(GOLD n)) |<|
+  CHRONO (GOLD i PAST 0 FUTURE 2) |<|
+    list[i] = how(list[i]);
+  |>|
+|>|
+
+OLYMPUS |<|
+  GOLD list[] = {1, 2, 3};
+  change(list, double);
+  ECHO(list[2]);             ?? 6
+|>|
+```
+
+A `REWARD` is written the same way, without a name:
+`QUEST pick() REWARD QUEST<GOLD>(GOLD n)`.
+
+Not possible: an array of quests, and a quest of [the basics](#the-basics) that
+is built in, like `MEASURE`. Call that one in a quest of your own.
+
 ## Arrays
 
 ```mythos
@@ -382,6 +457,29 @@ A `SONG` that isn't what you ask for, as in `GOLD("many")`, stops the program.
 `word[0]` is the first character of a `SONG`. The characters of a `SONG` can be
 read but not changed.
 
+## ORACLE: which type is it?
+
+`ORACLE(x)` gives the type of a value as a `SONG`, like `typeof` in JavaScript.
+
+```mythos
+CHEST Hero |<|
+  GOLD hp = 100;
+|>|
+
+OLYMPUS |<|
+  Hero ajax;
+  GOLD scores[3];
+  ECHO(ORACLE(5));                 ?? GOLD
+  ECHO(ORACLE(5 / 2.0));           ?? SILVER
+  ECHO(ORACLE(ajax));              ?? Hero
+  ECHO(ORACLE(scores));            ?? GOLD[]
+  ECHO(ORACLE(ajax.hp) == "GOLD"); ?? BLESSED
+|>|
+```
+
+It tells the type that something was declared with. So a `Hero` that is `NONE`
+right now is still a `Hero`.
+
 ## SUMMON: several files
 
 `SUMMON "arena";` brings in the `CHEST`s, `QUEST`s and variables of
@@ -414,7 +512,7 @@ OLYMPUS |<|
 - Every file has its own names. `arena` and `party` can both have a `QUEST hit`,
   and each one uses its own.
 - A file that summons both can't use `hit`, because it could mean either one.
-  Give one of them another name.
+  Give one of the files [a short name](#a-short-name-with-as).
 - When your file has a `hit` too, `hit` means yours. The editor warns you that it
   hides the other one.
 - A file can only use what is in the files it summons itself. When `main`
@@ -422,6 +520,34 @@ OLYMPUS |<|
   `SUMMON "weapons";` to use what is in there.
 - Two files can't summon each other. Move what both need to a third file.
 - An `OLYMPUS` in a file that is summoned doesn't run.
+
+### A short name with AS
+
+With `AS`, you write the short name in front of everything from that file.
+You always see where something comes from, and two files can have the same names.
+
+```mythos
+?? party.myth
+QUEST hit() REWARD SONG |<|
+  BESTOW "Boom!";       ?? here it is about drums
+|>|
+```
+
+```mythos
+?? battle.myth
+SUMMON "arena" AS a;
+SUMMON "party" AS p;
+
+OLYMPUS |<|
+  a.Hero ajax;
+  a.hit(ajax, 30);
+  ECHO(ajax.hp);        ?? 70
+  ECHO(p.hit());        ?? Boom!
+|>|
+```
+
+Without `AS`, everything keeps its own name, as in `hit(ajax, 30)`. Both ways
+are fine, and one file can use both.
 
 ## The basics
 
@@ -519,6 +645,12 @@ TRIAL (hp < 50) |<| state = "wounded"; |>|
 ECHO(state);      ?? wounded
 ```
 
+**Two functions with one name** (overloading) isn't possible. Every quest in a
+file has its own name, so `addGold` and `addSong`.
+
+**Generics**, a type that stands for any type, don't exist either. Write the type
+that you mean.
+
 **`enum`** is a few `PANDORA`s, or a `SONG`, which a `HYDRA` can compare too:
 
 ```mythos
@@ -548,22 +680,22 @@ and [the rest goes by itself](#memory).
 
 | Word | In other languages | Word | In other languages |
 | --- | --- | --- | --- |
-| `AND` | and | `NONE` | null |
-| `BESTOW` | return | `NOT` | not |
-| `BLESSED` | true | `OFFER` | input |
-| `CHEST` | struct | `OLYMPUS` | main |
-| `CHOP` | break, in a switch | `OR` | or |
-| `CHRONO` | for | `PANDORA` | const |
-| `CURSED` | false | `PAST` | from, in a for |
-| `DAY` | step, in a for | `PROPHECY` | while |
-| `ECHO` | print | `QUEST` | function |
-| `FATE` | bool | `RETRIAL` | else if |
-| `FUTURE` | to, in a for | `REWARD` | return type |
-| `GEMINI` | deep copy | `SILVER` | float |
-| `GOLD` | int | `SKIP` | continue |
-| `HEAD` | case | `SLAIN` | default |
-| `HERMES` | for each | `SONG` | string |
-| `HYDRA` | switch | `STOP` | break, in a loop |
-| `IN` | in, in a for each | `SUMMON` | import |
-| | | `TRIAL` | if |
-| | | `VERDICT` | else |
+| `AND` | and | `NOT` | not |
+| `AS` | as, in an import | `OFFER` | input |
+| `BESTOW` | return | `OLYMPUS` | main |
+| `BLESSED` | true | `OR` | or |
+| `CHEST` | struct | `ORACLE` | typeof |
+| `CHOP` | break, in a switch | `PANDORA` | const |
+| `CHRONO` | for | `PAST` | from, in a for |
+| `CURSED` | false | `PROPHECY` | while |
+| `DAY` | step, in a for | `QUEST` | function |
+| `ECHO` | print | `RETRIAL` | else if |
+| `FATE` | bool | `REWARD` | return type |
+| `FUTURE` | to, in a for | `SILVER` | float |
+| `GEMINI` | deep copy | `SKIP` | continue |
+| `GOLD` | int | `SLAIN` | default |
+| `HEAD` | case | `SONG` | string |
+| `HERMES` | for each | `STOP` | break, in a loop |
+| `HYDRA` | switch | `SUMMON` | import |
+| `IN` | in, in a for each | `TRIAL` | if |
+| `NONE` | null | `VERDICT` | else |

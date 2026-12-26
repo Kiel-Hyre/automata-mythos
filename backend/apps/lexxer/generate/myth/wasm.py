@@ -102,6 +102,7 @@ class Module:
         self.globals = []  # (name, type, first value)
         self.exports = []  # (public name, function name)
         self.data = []  # (address, bytes)
+        self.table = []  # functions that call_indirect can choose from, by place from 1 on
         self.start = 0  # where the memory that isn't spoken for begins
         self.max_pages = 4096  # 256 MB
 
@@ -113,7 +114,7 @@ class Module:
         """Only keep the functions and globals that the exports need."""
         functions = {f.name: f for _, _, f in self.imports}
         functions.update((f.name, f) for f in self.functions)
-        used, waiting = set(), [name for _, name in self.exports]
+        used, waiting = set(), [name for _, name in self.exports] + self.table
         while waiting:
             name = waiting.pop()
             if name not in used:
@@ -130,13 +131,15 @@ class Module:
         functions = [f for _, _, f in self.imports] + self.functions
         self.function_ids = {f.name: i for i, f in enumerate(functions)}
         self.global_ids = {name: i for i, (name, _, _) in enumerate(self.globals)}
-        signatures = list(dict.fromkeys(f.signature for f in functions))
+        signatures = list(dict.fromkeys([f.signature for f in functions] + [
+            i[1] for f in self.functions for i in f.body if i[0] == 'call_indirect']))
+        self.signature_ids = {signature: i for i, signature in enumerate(signatures)}
 
         def types(names):
             return vector([bytes([TYPES[t]]) for t in names])
 
         def index(f):
-            return unsigned(signatures.index(f.signature))
+            return unsigned(self.signature_ids[f.signature])
 
         out = b'\0asm' + struct.pack('<I', 1)
         out += section(1, vector([
@@ -146,6 +149,8 @@ class Module:
             sized(module.encode()) + sized(field.encode()) + b'\x00' + index(f)
             for module, field, f in self.imports]))
         out += section(3, vector([index(f) for f in self.functions]))
+        if self.table:
+            out += section(4, vector([b'\x70\x00' + unsigned(len(self.table) + 1)]))
         out += section(5, vector([b'\x01' + unsigned(self.pages()) + unsigned(self.max_pages)]))
         out += section(6, vector([
             bytes([TYPES[type], 1]) + self.instruction((type + '.const', value), []) + b'\x0B'
@@ -153,6 +158,9 @@ class Module:
         out += section(7, vector([sized(b'memory') + b'\x02\x00'] + [
             sized(public.encode()) + b'\x00' + unsigned(self.function_ids[name])
             for public, name in self.exports]))
+        if self.table:
+            out += section(9, vector([b'\x00\x41\x01\x0B' + vector(
+                [unsigned(self.function_ids[name]) for name in self.table])]))
         out += section(10, vector([sized(self.code(f)) for f in self.functions]))
         out += section(11, vector([
             b'\x00\x41' + signed(address) + b'\x0B' + sized(data)
@@ -188,6 +196,8 @@ class Module:
             return bytes([VARIABLES[op]]) + unsigned(ids[args[0]])
         if op == 'call':
             return b'\x10' + unsigned(self.function_ids[args[0]])
+        if op == 'call_indirect':
+            return b'\x11' + unsigned(self.signature_ids[args[0]]) + b'\x00'
         if op == 'i32.const':
             return b'\x41' + signed(args[0])
         if op == 'i64.const':
@@ -204,11 +214,15 @@ class Module:
         out = ['(module']
         for module, field, f in self.imports:
             out.append(f'  (import "{module}" "{field}" (func {f.name}{self.header(f)}))')
+        if self.table:
+            out.append(f'  (table {len(self.table) + 1} funcref)')
         out.append(f'  (memory (export "memory") {self.pages()} {self.max_pages})')
         for name, type, value in self.globals:
             out.append(f'  (global {name} (mut {type}) ({type}.const {value}))')
         for public, name in self.exports:
             out.append(f'  (export "{public}" (func {name}))')
+        if self.table:
+            out.append(f'  (elem (i32.const 1) {" ".join(self.table)})')
         for address, data in self.data:
             out.append(f'  (data (i32.const {address}) "{escape(data)}")')
         for f in self.functions:
@@ -232,6 +246,10 @@ class Module:
         if op in BLOCKS:
             result = f' (result {args[1]})' if len(args) > 1 and args[1] else ''
             return f'{op} {args[0]}{result}'
+        if op == 'call_indirect':
+            params, result = args[0]
+            return op + ''.join(f' (param {type})' for type in params) + (
+                f' (result {result})' if result else '')
         if op in LOADS:
             return f'{op} offset={args[0]}' if args and args[0] else op
         return ' '.join([op, *map(str, args)])

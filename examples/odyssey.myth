@@ -5,7 +5,7 @@
 ??   basics.myth     comes with Mythos: MEASURE, REPEAT, SORT and more
 SUMMON "basics";
 SUMMON "crew";
-SUMMON "monsters";
+SUMMON "monsters" AS monsters;  ?? AS: write that name in front of what is in it
 
 PANDORA SONG CAPTAINS[] = {"Odysseus", "Penelope", "Circe"};
 GOLD treasure;  ?? outside every QUEST, so the whole file can use it
@@ -64,7 +64,7 @@ QUEST island(GOLD day, Sailor crew) REWARD FATE |<|
       CHOP;
     HEAD (3):
       title("Day 3: the cyclops");
-      isSafe = fight(crew, summonMonster("Polyphemus", 260, 20));
+      isSafe = monsters.fight(crew, monsters.summonMonster("Polyphemus", 260, 20));
       treasure *= 2;
       CHOP;
     SLAIN:
@@ -105,6 +105,9 @@ QUEST score(Sailor crew, Sailor before, SONG captain) |<|
     + ", to the power of 3: " + points ^ 3);
   ECHO("From 50 that is " + ABSOLUTE(points - 50) + ", and never over "
     + LEAST(points, 25));
+
+  ?? ORACLE tells the type of a value
+  ECHO("Points are " + ORACLE(points) + ", an average is " + ORACLE(average));
 
   ?? From one type to another
   FATE isRich = FATE("BLESSED") AND treasure > GOLD("20");

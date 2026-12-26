@@ -141,7 +141,9 @@ class Optimizer:
         value = None
         if not node.target and node.name in PRIMITIVES:
             value = convert(node.args[0], node.type)
-        elif not node.target and node.name == 'MEASURE' and isinstance(node.args[0], n.Text):
+        elif node.name == 'ORACLE' and isinstance(node.args[0], (n.Name, n.Text, n.Num, n.Bool)):
+            return self.known_as(node, str(node.args[0].type))
+        elif not (node.target or node.callee) and node.name == 'MEASURE' and isinstance(node.args[0], n.Text):
             value = len(node.args[0].value)
         return self.known_as(node, value)
 
@@ -211,7 +213,9 @@ def used_quests(program):
     used, waiting = set(), [program.globals, program.chests, program.body]
     while waiting:
         for node in n.walk(waiting.pop()):
-            if isinstance(node, n.Call) and node.target and node.target.node not in used:
-                used.add(node.target.node)
-                waiting.append(node.target.node.body)
+            # It is called here, or put in a variable that can call it later
+            quest = getattr(node, 'target' if isinstance(node, n.Call) else 'quest', None)
+            if isinstance(node, (n.Call, n.Name)) and quest and quest.node not in used:
+                used.add(quest.node)
+                waiting.append(quest.node.body)
     return [quest for quest in program.quests if quest in used]

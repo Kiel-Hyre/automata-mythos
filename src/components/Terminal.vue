@@ -1,7 +1,8 @@
 <template>
   <div class="terminal" ref="screen" role="log" @click="focus">
     <div v-if="status === 'idle'" class="terminal-note">
-      Press Run to compile your myth and see what it does here.
+      Press Run to compile your myth and see what it does here. Compile only
+      does the first half.
     </div>
     <template v-for="(line, index) in lines">
       <div
@@ -14,6 +15,14 @@
         <span class="terminal-name" v-text="line.name" />
         <span class="terminal-detail" v-text="line.detail" />
         <span class="terminal-time">{{ line.milliseconds.toFixed(2) }} ms</span>
+      </div>
+      <div
+        v-else-if="line.kind === 'command'"
+        :key="index"
+        class="terminal-command"
+      >
+        <span class="terminal-call" v-text="line.text" />
+        <span class="terminal-detail" v-text="line.detail" />
       </div>
       <button
         v-else-if="line.line"
@@ -48,7 +57,7 @@
 
 <script>
 const NOTES = {
-  compiling: "Compiling...",
+  compiled: "Compiled. Press Run to start it.",
   running: "Running...",
   done: "The program ended.",
   stopped: "The program was stopped."
@@ -60,10 +69,11 @@ export default {
     /**
      * What to show, each with a kind:
      * step: name, detail, milliseconds and success of a compile step
+     * command: text, what the page really does, and detail, why
      * echo, input, note, error: text, and for some errors line and char_line
      */
     lines: { type: Array, required: true },
-    // idle, compiling, running, waiting, done, stopped or failed
+    // idle, compiling, compiled, running, waiting, done, stopped or failed
     status: { type: String, required: true }
   },
   data: () => ({ answer: "" }),
@@ -119,6 +129,18 @@ export default {
   display: flex;
   gap: 8px;
 }
+.terminal-command {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2ch;
+}
+.terminal-call {
+  color: #90caf9;
+}
+.terminal-command .terminal-detail {
+  flex: none;
+  max-width: 100%;
+}
 .terminal-step .terminal-mark {
   color: #81c784;
 }
@@ -129,6 +151,7 @@ export default {
   flex: 1;
 }
 .terminal-step .terminal-detail,
+.terminal-command .terminal-detail,
 .terminal-time {
   color: #b0b0b0;
 }
