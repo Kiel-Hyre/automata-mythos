@@ -91,8 +91,8 @@ Hello from Olympus!
 | `help` | show these commands |
 
 Tab fills in the rest of a name, the up arrow brings back what you typed before,
-and Ctrl+C stops a program. The `myth` command on your own computer works the same
-way, only there it also writes the `.wasm` file next to your program.
+and Ctrl+C stops a program. The `myth` command on your own computer has the same
+options.
 
 ## Guide
 
