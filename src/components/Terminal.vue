@@ -1,7 +1,8 @@
 <template>
   <div class="terminal" ref="screen" role="log" @click="focus">
     <div v-if="status === 'idle'" class="terminal-note">
-      Press Run to compile your myth and see what it does here.
+      Press Run to see what your myth does, or type a command. help shows all of
+      them.
     </div>
     <template v-for="(line, index) in lines">
       <div
@@ -14,6 +15,14 @@
         <span class="terminal-name" v-text="line.name" />
         <span class="terminal-detail" v-text="line.detail" />
         <span class="terminal-time">{{ line.milliseconds.toFixed(2) }} ms</span>
+      </div>
+      <div
+        v-else-if="line.kind === 'command'"
+        :key="index"
+        class="terminal-command"
+      >
+        <span class="terminal-call" v-text="line.text" />
+        <span class="terminal-detail" v-text="line.detail" />
       </div>
       <button
         v-else-if="line.line"
@@ -30,25 +39,36 @@
         v-text="line.text"
       />
     </template>
-    <form v-if="status === 'waiting'" class="d-flex" @submit.prevent="submit">
-      <span class="terminal-input" aria-hidden="true">&gt;&nbsp;</span>
+    <div v-if="note" class="terminal-note" v-text="note" />
+    <!-- While a program is busy this can't be seen, but what you type is kept -->
+    <form
+      class="terminal-prompt"
+      :class="{ 'terminal-busy': isBusy }"
+      @submit.prevent="submit"
+    >
+      <span class="terminal-input" aria-hidden="true"
+        >{{ isAnswer ? ">" : "$" }}&nbsp;</span
+      >
       <input
-        v-model="answer"
-        ref="answer"
+        v-model="text"
+        ref="input"
         class="terminal-answer"
-        aria-label="Your answer"
+        :aria-label="isAnswer ? 'Your answer' : 'Command'"
+        :placeholder="isAnswer || typed.length ? '' : example"
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
+        @keydown="onKey"
       />
     </form>
-    <div v-if="note" class="terminal-note" v-text="note" />
   </div>
 </template>
 
 <script>
+import { complete } from "@/commands.mjs";
+
 const NOTES = {
-  compiling: "Compiling...",
+  compiled: "Compiled. Press Run to start it.",
   running: "Running...",
   done: "The program ended.",
   stopped: "The program was stopped."
@@ -60,16 +80,32 @@ export default {
     /**
      * What to show, each with a kind:
      * step: name, detail, milliseconds and success of a compile step
+     * command: text, what the page really does, and detail, why
+     * typed: text, a command like myth hello.myth
      * echo, input, note, error: text, and for some errors line and char_line
      */
     lines: { type: Array, required: true },
-    // idle, compiling, running, waiting, done, stopped or failed
+    paths: { type: Array, required: true }, // what Tab can fill in
+    example: { type: String, required: true }, // a command to start with
+    isQuiet: { type: Boolean, required: true }, // don't tell how it ended
+    // idle, compiling, compiled, running, waiting, done, stopped or failed
     status: { type: String, required: true }
   },
-  data: () => ({ answer: "" }),
+  data: () => ({
+    text: "",
+    typed: [], // the commands up to now
+    place: 0 // which of those is in the prompt, for the arrows
+  }),
   computed: {
     note() {
-      return NOTES[this.status];
+      const isShown = !this.isQuiet || this.status === "stopped";
+      return isShown ? NOTES[this.status] : "";
+    },
+    isAnswer() {
+      return this.status === "waiting";
+    },
+    isBusy() {
+      return ["compiling", "running"].includes(this.status);
     }
   },
   watch: {
@@ -80,17 +116,44 @@ export default {
     async showEnd() {
       await this.$nextTick();
       this.$refs.screen.scrollTop = this.$refs.screen.scrollHeight;
-      if (this.status === "waiting") this.$refs.answer.focus();
+      if (this.isAnswer) this.$refs.input.focus();
     },
     focus() {
       // Not while text is selected, or it could never be copied
-      if (this.$refs.answer && !String(window.getSelection())) {
-        this.$refs.answer.focus();
-      }
+      if (!String(window.getSelection())) this.$refs.input.focus();
     },
     submit() {
-      this.$emit("answer", this.answer);
-      this.answer = "";
+      const { text } = this;
+      if (this.isBusy || (!this.isAnswer && !text.trim())) return;
+      this.text = "";
+      if (this.isAnswer) return this.$emit("answer", text);
+      if (text !== this.typed[this.typed.length - 1]) this.typed.push(text);
+      this.place = this.typed.length;
+      this.$emit("command", text);
+    },
+    onKey(event) {
+      const { key, ctrlKey, target } = event;
+      const isPlain = !event.shiftKey && !event.altKey && !event.metaKey;
+      if (!isPlain) return;
+      if (ctrlKey) {
+        const isCopy = target.selectionStart !== target.selectionEnd;
+        if (key === "c" && !isCopy) {
+          this.text = "";
+          this.$emit("stop");
+        } else if (key === "l") this.$emit("command", "clear");
+        else return;
+      } else if (this.isAnswer || this.isBusy) return;
+      else if (key === "Tab" && this.text) {
+        const { line, options } = complete(this.text, this.paths);
+        this.text = line;
+        if (options.length) this.$emit("options", options);
+      } else if (key === "ArrowUp" || key === "ArrowDown") {
+        const place = this.place + (key === "ArrowUp" ? -1 : 1);
+        if (place < 0 || place > this.typed.length) return;
+        this.place = place;
+        this.text = this.typed[place] || "";
+      } else return;
+      event.preventDefault();
     }
   }
 };
@@ -119,6 +182,18 @@ export default {
   display: flex;
   gap: 8px;
 }
+.terminal-command {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2ch;
+}
+.terminal-call {
+  color: #90caf9;
+}
+.terminal-command .terminal-detail {
+  flex: none;
+  max-width: 100%;
+}
 .terminal-step .terminal-mark {
   color: #81c784;
 }
@@ -129,14 +204,25 @@ export default {
   flex: 1;
 }
 .terminal-step .terminal-detail,
+.terminal-command .terminal-detail,
 .terminal-time {
   color: #b0b0b0;
 }
 .terminal-time {
   white-space: nowrap;
 }
-.terminal-input {
+.terminal-prompt {
+  display: flex;
+}
+.terminal-busy {
+  opacity: 0;
+}
+.terminal-input,
+.terminal-typed::before {
   color: #ffb74d;
+}
+.terminal-typed::before {
+  content: "$ ";
 }
 div.terminal-input::before {
   content: "> ";
@@ -162,5 +248,8 @@ div.terminal-input::before {
   color: inherit;
   font: inherit;
   outline: none;
+}
+.terminal-answer::placeholder {
+  color: #8c8c8c;
 }
 </style>

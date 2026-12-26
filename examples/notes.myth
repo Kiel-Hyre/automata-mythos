@@ -1,0 +1,56 @@
+?? Keeps notes in a file, so they are still there the next time.
+
+SUMMON "basics";
+SUMMON "std.files";
+SUMMON "std.list" AS list;
+SUMMON "std.string" AS string;
+SUMMON "std.time" AS time;
+
+PANDORA SONG FILE = "notes.txt";
+
+QUEST load() REWARD SONG[] |<|
+  TRIAL (std.files.exists(FILE)) |<|
+    BESTOW std.files.lines(FILE);
+  |>|
+  SONG nothing[0];
+  BESTOW nothing;
+|>|
+
+QUEST show(SONG notes[]) |<|
+  TRIAL (MEASURE(notes) == 0) |<|
+    ECHO("  There are no notes yet");
+  |>|
+  CHRONO (GOLD i PAST 1 FUTURE MEASURE(notes)) |<|
+    ECHO("  " + i + ". " + notes[i - 1]);
+  |>|
+|>|
+
+OLYMPUS |<|
+  SONG notes[] = load();
+  show(notes);
+  ECHO("Type a note, the number of one that is done, or stop");
+
+  PROPHECY (BLESSED) |<|
+    SONG typed;
+    OFFER(typed);
+    typed = string.trim(typed);
+    TRIAL (string.lower(typed) == "stop") |<|
+      STOP;
+    |>|
+
+    GOLD place = -1;
+    CHRONO (GOLD i PAST 1 FUTURE MEASURE(notes)) |<|
+      TRIAL (typed == SONG(i)) |<|
+        place = i - 1;
+      |>|
+    |>|
+
+    TRIAL (place >= 0) |<|
+      notes = list.without(notes, place);
+    |>| RETRIAL (typed != "") |<|
+      notes = list.add(notes, typed + " (" + time.today() + ")");
+    |>|
+    std.files.write(FILE, string.join(notes, "\n"));
+    show(notes);
+  |>|
+|>|

@@ -1,5 +1,45 @@
 # Changes
 
+## 1.1.0
+
+### New
+
+- A variable can hold a `QUEST`: `QUEST<GOLD> add = plus;` and then `add(2, 3)`.
+  A `CHEST` can too, so `math.add(2, 3)` works. A `QUEST` can get another one as
+  a parameter, `QUEST<GOLD> how(GOLD n)`, or give one back as its `REWARD`.
+- `SUMMON "arena" AS a;` gives a file a short name, for `a.hit()`.
+- `QUEST last<T>(T list[]) REWARD T` works for any type `T`.
+- `ORACLE(x)` gives the type of a value, like `typeof` in JavaScript.
+- A **Compile** button, which compiles without running.
+- The terminal shows the calls that compile and run a program.
+- Libraries, in a folder named `std`: `SUMMON "std.files";` and then
+  `std.files.read("notes.txt")`. There are files, http, json, list, math, os,
+  random, string and time, and they are written in Mythos.
+- Files can be in a folder: `SUMMON "tools.dice";`. So you can make a library of
+  your own.
+- Comments of several lines: `?* ... *?`.
+- `myth hello.myth --run` runs a program on your own computer. It is one file to
+  install, and only needs Node.js.
+- A program that you run can only use the folder that it runs in, unless you add
+  `--trust`.
+- The examples **calculator**, **dice**, **notes** and **weather**.
+- The page shows the files that your programs save.
+- The list of files has real folders. You can open, close, rename and delete them,
+  and drag files into them. The `SUMMON`s of your other files change along.
+- You can type commands in the terminal of the page, like `myth hello.myth --run`,
+  `ls` and `cat hello.myth`.
+
+### Changed
+
+- The compiler is written in Rust, with a lexer and a parser of its own. It is one
+  WebAssembly file, and Python is only used for the web page.
+- Programs of the page run on the server now, each in a locked process that can't
+  reach anything. They can be busy for 10 seconds.
+- `python manage.py myth` is gone. Use the `myth` command.
+- Node.js has to be 22.13 or newer.
+- `AS` and `ORACLE` are reserved words now, so nothing else can have that name.
+- The address of the compiler is `/api/lexxer/compile/`. The old one still works.
+
 ## 1.0.0
 
 The first version that compiles and runs programs. Before, Mythos only checked

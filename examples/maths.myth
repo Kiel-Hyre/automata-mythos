@@ -1,0 +1,14 @@
+?? Part of calculator.myth: QUESTs that belong together, in a CHEST.
+QUEST plus(GOLD a, GOLD b) REWARD GOLD |<|
+  BESTOW a + b;
+|>|
+
+QUEST times(GOLD a, GOLD b) REWARD GOLD |<|
+  BESTOW a * b;
+|>|
+
+?? QUEST<GOLD> holds a QUEST that gives back GOLD.
+CHEST Maths |<|
+  QUEST<GOLD> add = plus;
+  QUEST<GOLD> multiply = times;
+|>|

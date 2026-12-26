@@ -21,14 +21,14 @@
         @dblclick="$emit('rename', file)"
       >
         <v-icon v-if="file.isLibrary" size="11" class="mr-1">fa-lock</v-icon
-        >{{ file.name }}.myth
+        >{{ pathOf(file.name) }}
       </button>
       <button
         v-if="files.length > 1"
         type="button"
         class="file-close"
         title="Close"
-        :aria-label="`Close ${file.name}.myth`"
+        :aria-label="`Close ${pathOf(file.name)}`"
         @click="$emit('close', file)"
       >
         <v-icon size="11">fa-times</v-icon>
@@ -38,6 +38,8 @@
 </template>
 
 <script>
+import { pathOf } from "@/editor/words.mjs";
+
 /** A tab for every open file. The page does what the events ask for. */
 export default {
   name: "FileTabs",
@@ -53,6 +55,7 @@ export default {
     this.showActive();
   },
   methods: {
+    pathOf,
     async showActive() {
       await this.$nextTick();
       const tab = this.$refs.list.querySelector(".active");

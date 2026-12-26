@@ -68,10 +68,19 @@ QUEST hurt(Sailor sailor, GOLD damage) |<|
   |>|
 |>|
 
-QUEST show(Sailor first) |<|
+?? Gets another QUEST, and runs it for everyone in the line.
+QUEST everyone(Sailor first, QUEST act(Sailor sailor)) |<|
   Sailor sailor = first;
   PROPHECY (sailor != NONE) |<|
-    ECHO("  " + sailor.name + "\t" + sailor.hp + " hp, " + sailor.weapon.name);
+    act(sailor);
     sailor = sailor.next;
   |>|
+|>|
+
+QUEST introduce(Sailor sailor) |<|
+  ECHO("  " + sailor.name + "\t" + sailor.hp + " hp, " + sailor.weapon.name);
+|>|
+
+QUEST show(Sailor first) |<|
+  everyone(first, introduce);
 |>|

@@ -22,6 +22,7 @@ jobs:
           node-version: 22
       - run: pip install -r requirements.txt
       - run: cp development.env .env
+      - run: npm test
       - run: python manage.py test
 
   build:

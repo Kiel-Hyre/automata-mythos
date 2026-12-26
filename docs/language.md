@@ -11,12 +11,16 @@ Everything Mythos can do, with short examples. If you are new, start with the
 - [Choosing: TRIAL and HYDRA](#choosing-trial-and-hydra)
 - [Repeating: CHRONO, HERMES and PROPHECY](#repeating-chrono-hermes-and-prophecy)
 - [QUEST: functions](#quest-functions)
+- [A QUEST in a variable](#a-quest-in-a-variable)
+- [A QUEST for any type](#a-quest-for-any-type)
 - [Arrays](#arrays)
 - [CHEST: your own types](#chest-your-own-types)
 - [GEMINI: a full copy](#gemini-a-full-copy)
 - [From one type to another](#from-one-type-to-another)
+- [ORACLE: which type is it?](#oracle-which-type-is-it)
 - [SUMMON: several files](#summon-several-files)
 - [The basics](#the-basics)
+- [The libraries](#the-libraries)
 - [Safety nets](#safety-nets)
 - [Left out on purpose](#left-out-on-purpose)
 - [All reserved words](#all-reserved-words)
@@ -42,7 +46,8 @@ OLYMPUS |<|
 
 - `|<|` opens a block and `|>|` closes it.
 - Statements end with `;`.
-- `??` starts a comment that runs to the end of the line.
+- `??` starts a comment that runs to the end of the line. `?*` starts one that
+  runs until `*?`, also over several lines.
 - Names use letters, digits and `_`, and can't start with a digit. `hero` and
   `Hero` are different names.
 
@@ -227,6 +232,138 @@ OLYMPUS |<|
   are shared, so changes the quest makes to them are still there afterwards.
   Give it a [`GEMINI`](#gemini-a-full-copy) to keep yours as it is.
 
+## A QUEST in a variable
+
+A variable can hold a `QUEST`. Leave out the `( )` to mean the quest itself,
+instead of running it.
+
+```mythos
+QUEST greet() |<|
+  ECHO("Hello!");
+|>|
+
+QUEST plus(GOLD a, GOLD b) REWARD GOLD |<|
+  BESTOW a + b;
+|>|
+
+OLYMPUS |<|
+  QUEST hello = greet;
+  hello();                   ?? Hello!
+
+  QUEST<GOLD> add = plus;
+  ECHO(add(2, 3));           ?? 5
+|>|
+```
+
+- Between `< >` is what the quest gives back, so it has to be the same as its
+  `REWARD`. Leave it out for a quest without a `REWARD`.
+- It takes the same values as the quest you put in. Later you can put in another
+  one that takes and gives back the same types.
+- There is always a quest in it. It can't be empty or `NONE`.
+
+A `CHEST` can keep quests together, like an object with methods:
+
+```mythos
+QUEST plus(GOLD a, GOLD b) REWARD GOLD |<| BESTOW a + b; |>|
+QUEST times(GOLD a, GOLD b) REWARD GOLD |<| BESTOW a * b; |>|
+
+CHEST Maths |<|
+  QUEST<GOLD> add = plus;
+  QUEST<GOLD> multiply = times;
+|>|
+
+OLYMPUS |<|
+  Maths math;
+  ECHO(math.add(2, 3));      ?? 5
+  ECHO(math.multiply(2, 3)); ?? 6
+|>|
+```
+
+A quest can also get another quest. Then say what that one takes too:
+
+```mythos
+QUEST double(GOLD n) REWARD GOLD |<|
+  BESTOW n * 2;
+|>|
+
+QUEST change(GOLD list[], QUEST<GOLD> how(GOLD n)) |<|
+  CHRONO (GOLD i PAST 0 FUTURE 2) |<|
+    list[i] = how(list[i]);
+  |>|
+|>|
+
+OLYMPUS |<|
+  GOLD list[] = {1, 2, 3};
+  change(list, double);
+  ECHO(list[2]);             ?? 6
+|>|
+```
+
+A `REWARD` is written the same way, without a name:
+`QUEST pick() REWARD QUEST<GOLD>(GOLD n)`.
+
+Not possible: an array of quests, and a quest of [the basics](#the-basics) that
+is built in, like `MEASURE`. Call that one in a quest of your own.
+
+## A QUEST for any type
+
+Sometimes a quest does the same for every type. Put a name of your own between
+`< >`, like `T`, and use it as a type. Other languages call this a generic.
+
+```mythos
+SUMMON "basics";
+
+QUEST last<T>(T list[]) REWARD T |<|
+  BESTOW list[MEASURE(list) - 1];
+|>|
+
+OLYMPUS |<|
+  GOLD numbers[] = {1, 2, 3};
+  SONG names[] = {"Ajax", "Nestor"};
+  ECHO(last(numbers) + 1);         ?? 4
+  ECHO(last(names));               ?? Nestor
+|>|
+```
+
+You never write what `T` is, because the values you give already say it. The
+compiler makes a copy of the quest for each type you use, and checks each copy.
+So it is as strict as writing them all yourself:
+
+- `T` is one type at a time. With `QUEST same<T>(T a, T b)`, `same(1, "a")` is an
+  error.
+- Something that doesn't work for a type is an error too, such as dividing a
+  `SONG`. The message tells which type it was, and which line asked for it.
+- Every name between the `< >` has to be the type of a parameter.
+- You can have more of them: `QUEST swap<T, U>(T a, U b)`.
+- A variable can't hold a quest like this, because it isn't one quest.
+
+With [`ORACLE`](#oracle-which-type-is-it) you can do something else for some
+types. The other parts are left out of that copy, so they don't have to fit:
+
+```mythos
+CHEST Hero |<|
+  SONG name = "Ajax";
+|>|
+
+QUEST describe<T>(T x) REWARD SONG |<|
+  HYDRA (ORACLE(x)) |<|
+    HEAD ("GOLD"):
+      BESTOW "a number, and the next one is " + (x + 1);
+    HEAD ("Hero"):
+      BESTOW "a hero named " + x.name;
+    SLAIN:
+      BESTOW "a " + ORACLE(x);
+  |>|
+|>|
+
+OLYMPUS |<|
+  Hero ajax;
+  ECHO(describe(4));               ?? a number, and the next one is 5
+  ECHO(describe(ajax));            ?? a hero named Ajax
+  ECHO(describe(2.5));             ?? a SILVER
+|>|
+```
+
 ## Arrays
 
 ```mythos
@@ -382,6 +519,29 @@ A `SONG` that isn't what you ask for, as in `GOLD("many")`, stops the program.
 `word[0]` is the first character of a `SONG`. The characters of a `SONG` can be
 read but not changed.
 
+## ORACLE: which type is it?
+
+`ORACLE(x)` gives the type of a value as a `SONG`, like `typeof` in JavaScript.
+
+```mythos
+CHEST Hero |<|
+  GOLD hp = 100;
+|>|
+
+OLYMPUS |<|
+  Hero ajax;
+  GOLD scores[3];
+  ECHO(ORACLE(5));                 ?? GOLD
+  ECHO(ORACLE(5 / 2.0));           ?? SILVER
+  ECHO(ORACLE(ajax));              ?? Hero
+  ECHO(ORACLE(scores));            ?? GOLD[]
+  ECHO(ORACLE(ajax.hp) == "GOLD"); ?? BLESSED
+|>|
+```
+
+It tells the type that something was declared with. So a `Hero` that is `NONE`
+right now is still a `Hero`.
+
 ## SUMMON: several files
 
 `SUMMON "arena";` brings in the `CHEST`s, `QUEST`s and variables of
@@ -414,7 +574,7 @@ OLYMPUS |<|
 - Every file has its own names. `arena` and `party` can both have a `QUEST hit`,
   and each one uses its own.
 - A file that summons both can't use `hit`, because it could mean either one.
-  Give one of them another name.
+  Give one of the files [a short name](#a-short-name-with-as).
 - When your file has a `hit` too, `hit` means yours. The editor warns you that it
   hides the other one.
 - A file can only use what is in the files it summons itself. When `main`
@@ -422,6 +582,59 @@ OLYMPUS |<|
   `SUMMON "weapons";` to use what is in there.
 - Two files can't summon each other. Move what both need to a third file.
 - An `OLYMPUS` in a file that is summoned doesn't run.
+
+### A short name with AS
+
+With `AS`, you write the short name in front of everything from that file.
+You always see where something comes from, and two files can have the same names.
+
+```mythos
+?? party.myth
+QUEST hit() REWARD SONG |<|
+  BESTOW "Boom!";       ?? here it is about drums
+|>|
+```
+
+```mythos
+?? battle.myth
+SUMMON "arena" AS a;
+SUMMON "party" AS p;
+
+OLYMPUS |<|
+  a.Hero ajax;
+  a.hit(ajax, 30);
+  ECHO(ajax.hp);        ?? 70
+  ECHO(p.hit());        ?? Boom!
+|>|
+```
+
+Without `AS`, everything keeps its own name, as in `hit(ajax, 30)`. Both ways
+are fine, and one file can use both.
+
+### Folders
+
+A file can be in a folder. Write a dot where the folder ends, and use the whole
+name to call what is in it. This is how you make a library of your own:
+
+```mythos
+?? tools/text.myth
+QUEST shout(SONG text) REWARD SONG |<|
+  BESTOW text + "!";
+|>|
+```
+
+```mythos
+SUMMON "tools.text";
+
+OLYMPUS |<|
+  ECHO(tools.text.shout("Hail"));       ?? Hail!
+|>|
+```
+
+On the page, type `tools/text` as the name of the new file. The example **dice**
+is a game with a library like this. A file in a folder always needs its whole
+name, or [a short name](#a-short-name-with-as): after
+`SUMMON "tools.text" AS t;` you write `t.shout("Hail")`.
 
 ## The basics
 
@@ -452,6 +665,151 @@ OLYMPUS |<|
 | `FIND(numbers, wanted)` | where a number is in a `GOLD` array, or -1 |
 | `SORT(numbers)` | nothing. It puts a `GOLD` array in order |
 | `REPEAT(text, times)` | the same text a number of times |
+
+## The libraries
+
+These come with Mythos too, in a folder named `std`. You can read them in the
+editor under **Library**. A `CHEST` or `QUEST` in there without a comment is only
+for the library itself.
+
+```mythos
+SUMMON "std.string";
+SUMMON "std.list" AS list;
+SUMMON "std.math" AS math;
+
+OLYMPUS |<|
+  SONG names[] = std.string.split("Zeus,Hera,Ares", ",");
+  list.sort(names);
+  ECHO(std.string.join(names, " "));    ?? Ares Hera Zeus
+  ECHO(math.round(math.PI * 100));      ?? 314
+|>|
+```
+
+**`std.string`**, for text
+
+| Quest | Gives back |
+| --- | --- |
+| `upper(text)`, `lower(text)` | the text in capitals, or without them |
+| `trim(text)` | the text without the spaces around it |
+| `find(text, piece)` | where the piece starts, or -1 |
+| `contains`, `starts`, `ends(text, piece)` | whether it is in there, at the start or at the end |
+| `replace(text, old, new)` | the text with every `old` changed |
+| `part(text, start, size)` | a piece of the text |
+| `repeat(text, times)` | the same text a number of times |
+| `split(text, separator)`, `join(pieces, separator)` | an array of pieces, and back |
+| `characters(text)` | an array with every character |
+| `code(text)`, `letter(code)` | the Unicode number of a character, and back |
+
+**`std.list`**, for arrays of any type
+
+| Quest | What it does |
+| --- | --- |
+| `sort(list)`, `reverse(list)` | changes the order of the array itself |
+| `sortBy(list, isFirst)` | sorts with your own quest, which says if `a` comes before `b` |
+| `swap(list, a, b)` | changes the places of two items |
+| `copy(from, to)` | copies items into another array |
+| `find(list, item)`, `contains(list, item)` | the place of an item or -1, and whether it is there |
+| `add(list, item)`, `without(list, place)`, `part(list, start, size)` | gives a new array |
+| `change(list, how)` | a new array, with what `how` gives for every item |
+| `keep(list, wanted)` | a new array, with the items that `wanted` is `BLESSED` for |
+
+**`std.math`**, for numbers: `PI`, `E`, `root`, `floor`, `ceiling`, `round`,
+`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `angle(y, x)`, `log`, `log10`,
+`degrees`, `radians`, `divisor(a, b)` and `prime(n)`.
+
+**`std.random`**, for luck: `number(low, high)`, `chance()`, `coin()`,
+`pick(list)` and `shuffle(list)`.
+
+**`std.time`**: `now()`, `today()`, `clock()` in milliseconds, `sleep(milliseconds)`,
+`weekday(date)`, `days(start, end)` and `later(date, days)`. A date is a `SONG`
+like `"2026-12-31"`.
+
+**`std.json`** reads JSON, the text that websites answer with. A path has a dot
+between every name or number:
+
+```mythos
+SUMMON "std.json";
+
+OLYMPUS |<|
+  SONG hero = "{\"name\": \"Ajax\", \"arms\": [\"spear\", \"shield\"]}";
+  ECHO(std.json.get(hero, "name"));       ?? Ajax
+  ECHO(std.json.get(hero, "arms.1"));     ?? shield
+  ECHO(std.json.size(hero, "arms"));      ?? 2
+  ECHO(std.json.has(hero, "ship"));       ?? CURSED
+|>|
+```
+
+`std.json.quote(text)` makes a text ready to put in JSON.
+
+**`std.files`** reads and writes text files:
+
+```mythos
+SUMMON "std.files";
+
+OLYMPUS |<|
+  std.files.write("heroes.txt", "Ajax\n");
+  std.files.append("heroes.txt", "Circe\n");
+  HERMES (SONG name IN std.files.lines("heroes.txt")) |<|
+    ECHO("Hail " + name);
+  |>|
+  ECHO(std.files.exists("monsters.txt"));
+|>|
+```
+
+There are also `read(path)` for the whole text, `remove(path)`, and
+`list(folder)` with the names in a folder, `""` for the one you are in.
+
+**`std.http`** asks something of a website, with `get(address)`,
+`post(address, text)`, `status(address)` and `encode(text)`. It works with the
+`myth` command, and is turned off on the page:
+
+```
+SUMMON "std.http";
+
+OLYMPUS |<|
+  ECHO(std.http.get("https://example.com"));
+|>|
+```
+
+**`std.os`** has `name()`, `folder()`, `variable(name)` and `stop(why)`, which
+ends the program with a message.
+
+### A QUEST without a block
+
+Nearly everything in the libraries is plain Mythos, that you could write too. Also
+the rounding, the roots and the luck: open `std/random` to see how a program can
+make numbers that nobody expects.
+
+A few quests end in `;` instead:
+
+```
+?? The folder that you run the program from. std.files starts there.
+?? Node.js: process.cwd()
+QUEST folder() REWARD SONG;
+```
+
+No program can look at files, a clock or the internet by itself, whatever language
+it is in. It has to ask the computer. Such a line says what to ask for and what
+comes back, just like the `.h` files of C. The comment above it says what
+Node.js, which runs your program, does to get it.
+
+There are three more that Node.js doesn't do. `std.string.code` and
+`std.string.encode` look at the memory of a `SONG`, and `std.os.stop` ends the
+program. The compiler adds those as WebAssembly.
+
+In a file of yours, every quest needs a block.
+
+### What a program can reach
+
+A program can be someone else's, so it can't do everything.
+
+- **With the `myth` command** it can only use files in the folder that you run it
+  from, and in the folders in there. Names that start with a dot are off limits,
+  because files like `.env` often have secrets. So are the settings of your
+  computer, `std.os.variable`. If you trust the program, add `--trust`:
+  `myth hello.myth --run --trust`.
+- **On the page** its files are kept in your browser, and never written on the
+  server. It can't use the internet or any setting.
 
 ## Safety nets
 
@@ -519,6 +877,10 @@ TRIAL (hp < 50) |<| state = "wounded"; |>|
 ECHO(state);      ?? wounded
 ```
 
+**Two functions with one name** (overloading) isn't possible. Every quest in a
+file has its own name, so `addGold` and `addSong`. When both do the same,
+[one quest for any type](#a-quest-for-any-type) is shorter.
+
 **`enum`** is a few `PANDORA`s, or a `SONG`, which a `HYDRA` can compare too:
 
 ```mythos
@@ -548,22 +910,22 @@ and [the rest goes by itself](#memory).
 
 | Word | In other languages | Word | In other languages |
 | --- | --- | --- | --- |
-| `AND` | and | `NONE` | null |
-| `BESTOW` | return | `NOT` | not |
-| `BLESSED` | true | `OFFER` | input |
-| `CHEST` | struct | `OLYMPUS` | main |
-| `CHOP` | break, in a switch | `OR` | or |
-| `CHRONO` | for | `PANDORA` | const |
-| `CURSED` | false | `PAST` | from, in a for |
-| `DAY` | step, in a for | `PROPHECY` | while |
-| `ECHO` | print | `QUEST` | function |
-| `FATE` | bool | `RETRIAL` | else if |
-| `FUTURE` | to, in a for | `REWARD` | return type |
-| `GEMINI` | deep copy | `SILVER` | float |
-| `GOLD` | int | `SKIP` | continue |
-| `HEAD` | case | `SLAIN` | default |
-| `HERMES` | for each | `SONG` | string |
-| `HYDRA` | switch | `STOP` | break, in a loop |
-| `IN` | in, in a for each | `SUMMON` | import |
-| | | `TRIAL` | if |
-| | | `VERDICT` | else |
+| `AND` | and | `NOT` | not |
+| `AS` | as, in an import | `OFFER` | input |
+| `BESTOW` | return | `OLYMPUS` | main |
+| `BLESSED` | true | `OR` | or |
+| `CHEST` | struct | `ORACLE` | typeof |
+| `CHOP` | break, in a switch | `PANDORA` | const |
+| `CHRONO` | for | `PAST` | from, in a for |
+| `CURSED` | false | `PROPHECY` | while |
+| `DAY` | step, in a for | `QUEST` | function |
+| `ECHO` | print | `RETRIAL` | else if |
+| `FATE` | bool | `REWARD` | return type |
+| `FUTURE` | to, in a for | `SILVER` | float |
+| `GEMINI` | deep copy | `SKIP` | continue |
+| `GOLD` | int | `SLAIN` | default |
+| `HEAD` | case | `SONG` | string |
+| `HERMES` | for each | `STOP` | break, in a loop |
+| `HYDRA` | switch | `SUMMON` | import |
+| `IN` | in, in a for each | `TRIAL` | if |
+| `NONE` | null | `VERDICT` | else |

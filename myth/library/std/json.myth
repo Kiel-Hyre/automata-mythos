@@ -1,0 +1,332 @@
+?? Read JSON, the text that many addresses on the internet answer with. A path
+?? says what you want from it: with {"hero": {"names": ["Ajax"]}} the path
+?? "hero.names.0" is Ajax.
+
+SUMMON "basics";
+SUMMON "std.os" AS os;
+SUMMON "std.string" AS string;
+
+?? What is at this path, as text. Use GOLD(...) and so on to convert it.
+QUEST get(SONG json, SONG path) REWARD SONG |<|
+  Reader found = look(json, path);
+  TRIAL (found.end < 0) |<|
+    os.stop("There is nothing at \"" + path + "\" in this JSON");
+  |>|
+  TRIAL (found.text[found.start] == "\"") |<|
+    BESTOW words(found, found.start + 1, found.end - 2);
+  |>|
+  BESTOW string.joinPart(found.text, "", found.start, found.end - 1);
+|>|
+
+?? Is there something at this path?
+QUEST has(SONG json, SONG path) REWARD FATE |<|
+  Reader found = look(json, path);
+  BESTOW found.end >= 0;
+|>|
+
+?? How many items the list at this path has. "" is the path of all of it.
+QUEST size(SONG json, SONG path) REWARD GOLD |<|
+  Reader found = look(json, path);
+  TRIAL (found.size < 0) |<|
+    os.stop("There is no list at \"" + path + "\" in this JSON");
+  |>|
+  BESTOW found.size;
+|>|
+
+?? A SONG the way that JSON writes it, with the " around it.
+QUEST quote(SONG text) REWARD SONG |<|
+  SONG all[] = string.characters(text);
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(all) - 1) |<|
+    GOLD code = string.code(all[i]);
+    TRIAL (all[i] == "\"" OR all[i] == "\\") |<|
+      all[i] = "\\" + all[i];
+    |>| RETRIAL (code == 10) |<|
+      all[i] = "\\n";
+    |>| RETRIAL (code == 9) |<|
+      all[i] = "\\t";
+    |>| RETRIAL (code < 32) |<|
+      all[i] = "\\u00" + code / 16 + HEX[code % 16];
+    |>|
+  |>|
+  BESTOW "\"" + string.join(all, "") + "\"";
+|>|
+
+PANDORA SONG HEX = "0123456789abcdefABCDEF";
+PANDORA GOLD DEEPEST = 500;
+
+?* Goes through a text from the start to the end, and remembers what is at a path *?
+CHEST Reader |<|
+  SONG text[0];
+  GOLD at;
+  SONG path[0];
+  GOLD start;
+  GOLD end = -1;
+  GOLD size = -1;
+|>|
+
+QUEST look(SONG json, SONG path) REWARD Reader |<|
+  Reader reader;
+  reader.text = string.characters(json);
+  TRIAL (path != "") |<|
+    reader.path = string.split(path, ".");
+  |>|
+  value(reader, 0, 0);
+  skipSpaces(reader);
+  TRIAL (reader.at < MEASURE(reader.text)) |<|
+    wrong(reader);
+  |>|
+  BESTOW reader;
+|>|
+
+QUEST wrong(Reader reader) |<|
+  os.stop("This text is not JSON, look at character " + (reader.at + 1));
+|>|
+
+QUEST next(Reader reader) REWARD SONG |<|
+  TRIAL (reader.at < MEASURE(reader.text)) |<|
+    BESTOW reader.text[reader.at];
+  |>|
+  BESTOW "";
+|>|
+
+QUEST take(Reader reader, SONG wanted) |<|
+  TRIAL (next(reader) != wanted) |<|
+    wrong(reader);
+  |>|
+  reader.at += 1;
+|>|
+
+QUEST skipSpaces(Reader reader) |<|
+  SONG one = next(reader);
+  PROPHECY (one == " " OR one == "\n" OR one == "\t" OR one != "" AND string.code(one) == 13) |<|
+    reader.at += 1;
+    one = next(reader);
+  |>|
+|>|
+
+?* Reads one value. The step tells how much of the path led to it, and is -1 when
+   it is somewhere else. *?
+QUEST value(Reader reader, GOLD step, GOLD depth) |<|
+  TRIAL (depth > DEEPEST) |<|
+    os.stop("This JSON has more than " + DEEPEST + " values in each other");
+  |>|
+  skipSpaces(reader);
+  GOLD start = reader.at;
+  GOLD size = -1;
+  SONG one = next(reader);
+  TRIAL (one == "{") |<|
+    fields(reader, step, depth);
+  |>| RETRIAL (one == "[") |<|
+    size = items(reader, step, depth);
+  |>| RETRIAL (one == "\"") |<|
+    skipWords(reader);
+  |>| RETRIAL (one == "t") |<|
+    takeAll(reader, "true");
+  |>| RETRIAL (one == "f") |<|
+    takeAll(reader, "false");
+  |>| RETRIAL (one == "n") |<|
+    takeAll(reader, "null");
+  |>| VERDICT |<|
+    number(reader);
+  |>|
+  TRIAL (step == MEASURE(reader.path)) |<|
+    reader.start = start;
+    reader.end = reader.at;
+    reader.size = size;
+  |>|
+|>|
+
+QUEST takeAll(Reader reader, SONG word) |<|
+  HERMES (SONG one IN word) |<|
+    take(reader, one);
+  |>|
+|>|
+
+QUEST deeper(Reader reader, GOLD step, SONG name) REWARD GOLD |<|
+  TRIAL (step >= 0 AND step < MEASURE(reader.path)) |<|
+    TRIAL (reader.path[step] == name) |<|
+      BESTOW step + 1;
+    |>|
+  |>|
+  BESTOW -1;
+|>|
+
+QUEST fields(Reader reader, GOLD step, GOLD depth) |<|
+  take(reader, "{");
+  skipSpaces(reader);
+  FATE more = next(reader) != "}";
+  PROPHECY (more) |<|
+    skipSpaces(reader);
+    GOLD start = reader.at + 1;
+    skipWords(reader);
+    GOLD to = -1;
+    TRIAL (step >= 0) |<|
+      to = deeper(reader, step, words(reader, start, reader.at - 2));
+    |>|
+    skipSpaces(reader);
+    take(reader, ":");
+    value(reader, to, depth + 1);
+    skipSpaces(reader);
+    more = next(reader) == ",";
+    TRIAL (more) |<|
+      reader.at += 1;
+    |>|
+  |>|
+  take(reader, "}");
+|>|
+
+QUEST items(Reader reader, GOLD step, GOLD depth) REWARD GOLD |<|
+  take(reader, "[");
+  skipSpaces(reader);
+  GOLD count;
+  FATE more = next(reader) != "]";
+  PROPHECY (more) |<|
+    GOLD to = -1;
+    TRIAL (step >= 0) |<|
+      to = deeper(reader, step, SONG(count));
+    |>|
+    value(reader, to, depth + 1);
+    count += 1;
+    skipSpaces(reader);
+    more = next(reader) == ",";
+    TRIAL (more) |<|
+      reader.at += 1;
+    |>|
+  |>|
+  take(reader, "]");
+  BESTOW count;
+|>|
+
+QUEST number(Reader reader) |<|
+  TRIAL (next(reader) == "-") |<|
+    reader.at += 1;
+  |>|
+  TRIAL (next(reader) == "0") |<|
+    reader.at += 1;
+  |>| VERDICT |<|
+    digits(reader);
+  |>|
+  TRIAL (next(reader) == ".") |<|
+    reader.at += 1;
+    digits(reader);
+  |>|
+  TRIAL (next(reader) == "e" OR next(reader) == "E") |<|
+    reader.at += 1;
+    TRIAL (next(reader) == "+" OR next(reader) == "-") |<|
+      reader.at += 1;
+    |>|
+    digits(reader);
+  |>|
+|>|
+
+QUEST isDigit(SONG one) REWARD FATE |<|
+  BESTOW one >= "0" AND one <= "9";
+|>|
+
+QUEST digits(Reader reader) |<|
+  TRIAL (NOT isDigit(next(reader))) |<|
+    wrong(reader);
+  |>|
+  PROPHECY (isDigit(next(reader))) |<|
+    reader.at += 1;
+  |>|
+|>|
+
+?* Goes to behind the text that starts here *?
+QUEST skipWords(Reader reader) |<|
+  take(reader, "\"");
+  PROPHECY (next(reader) != "\"") |<|
+    SONG one = next(reader);
+    TRIAL (one == "") |<|
+      wrong(reader);
+    |>|
+    TRIAL (string.code(one) < 32) |<|
+      wrong(reader);
+    |>|
+    reader.at += 1;
+    TRIAL (one == "\\") |<|
+      SONG kind = next(reader);
+      TRIAL (kind == "" OR NOT string.contains("\"\\/bfnrtu", kind)) |<|
+        wrong(reader);
+      |>|
+      reader.at += 1;
+      TRIAL (kind == "u") |<|
+        CHRONO (GOLD _i PAST 1 FUTURE 4) |<|
+          TRIAL (next(reader) == "" OR NOT string.contains(HEX, next(reader))) |<|
+            wrong(reader);
+          |>|
+          reader.at += 1;
+        |>|
+      |>|
+    |>|
+  |>|
+  reader.at += 1;
+|>|
+
+?* The number that four characters stand for, like 00e9 *?
+QUEST hexNumber(SONG text[], GOLD start) REWARD GOLD |<|
+  GOLD number;
+  CHRONO (GOLD i PAST start FUTURE start + 3) |<|
+    GOLD digit = string.find(HEX, text[i]);
+    TRIAL (digit > 15) |<|
+      digit -= 6;
+    |>|
+    number = number * 16 + digit;
+  |>|
+  BESTOW number;
+|>|
+
+?* The text from start to end, with \n and the like as what they stand for *?
+QUEST words(Reader reader, GOLD start, GOLD end) REWARD SONG |<|
+  SONG found[end - start + 1];
+  GOLD size;
+  GOLD at = start;
+  PROPHECY (at <= end) |<|
+    SONG one = reader.text[at];
+    at += 1;
+    TRIAL (one == "\\") |<|
+      one = reader.text[at];
+      at += 1;
+      TRIAL (one == "u") |<|
+        GOLD code = hexNumber(reader.text, at);
+        at += 4;
+        ?? Some characters are written as two numbers
+        TRIAL (code >= 55296 AND code <= 56319 AND at + 5 <= end) |<|
+          TRIAL (reader.text[at] == "\\" AND reader.text[at + 1] == "u") |<|
+            GOLD second = hexNumber(reader.text, at + 2);
+            TRIAL (second >= 56320 AND second <= 57343) |<|
+              code = 65536 + (code - 55296) * 1024 + second - 56320;
+              at += 6;
+            |>|
+          |>|
+        |>|
+        TRIAL (code >= 55296 AND code <= 57343) |<|
+          code = 65533;
+        |>|
+        one = string.letter(code);
+      |>| VERDICT |<|
+        one = meaning(one);
+      |>|
+    |>|
+    found[size] = one;
+    size += 1;
+  |>|
+  BESTOW string.joinPart(found, "", 0, size - 1);
+|>|
+
+QUEST meaning(SONG one) REWARD SONG |<|
+  HYDRA (one) |<|
+    HEAD ("n"):
+      BESTOW "\n";
+    HEAD ("t"):
+      BESTOW "\t";
+    HEAD ("r"):
+      BESTOW string.letter(13);
+    HEAD ("b"):
+      BESTOW string.letter(8);
+    HEAD ("f"):
+      BESTOW string.letter(12);
+    SLAIN:
+      BESTOW one;
+  |>|
+|>|

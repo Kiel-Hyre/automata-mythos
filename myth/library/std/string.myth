@@ -1,0 +1,271 @@
+?? Work with text. A place in a text counts from 0, like text[0].
+??
+?? Everything here is Mythos, except the two that end in ;. Those look at the bytes
+?? that a SONG is made of, and Mythos has no way to touch memory. The compiler adds
+?? them to your program as WebAssembly, see myth/src/runtime.txt.
+
+SUMMON "basics";
+SUMMON "std.os" AS os;
+
+?? The text in capital letters. It knows the letters of English, and the
+?? accented, Greek and Cyrillic ones.
+QUEST upper(SONG text) REWARD SONG |<|
+  SONG all[] = characters(text);
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(all) - 1) |<|
+    all[i] = capital(all[i]);
+  |>|
+  BESTOW join(all, "");
+|>|
+
+?? The text in small letters.
+QUEST lower(SONG text) REWARD SONG |<|
+  SONG all[] = characters(text);
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(all) - 1) |<|
+    all[i] = small(all[i]);
+  |>|
+  BESTOW join(all, "");
+|>|
+
+?? Without the spaces and empty lines around it.
+QUEST trim(SONG text) REWARD SONG |<|
+  SONG all[] = characters(text);
+  GOLD start;
+  GOLD end = MEASURE(all) - 1;
+  PROPHECY (start <= end AND isSpace(all[start])) |<|
+    start += 1;
+  |>|
+  PROPHECY (end >= start AND isSpace(all[end])) |<|
+    end -= 1;
+  |>|
+  BESTOW joinPart(all, "", start, end);
+|>|
+
+?? Where the first piece is, or -1 when it isn't in there.
+QUEST find(SONG text, SONG piece) REWARD GOLD |<|
+  BESTOW findFrom(characters(text), characters(piece), 0);
+|>|
+
+?? Is this piece somewhere in the text?
+QUEST contains(SONG text, SONG piece) REWARD FATE |<|
+  BESTOW find(text, piece) >= 0;
+|>|
+
+?? Does the text start with this piece?
+QUEST starts(SONG text, SONG piece) REWARD FATE |<|
+  BESTOW isAt(characters(text), characters(piece), 0);
+|>|
+
+?? Does the text end with this piece?
+QUEST ends(SONG text, SONG piece) REWARD FATE |<|
+  BESTOW isAt(characters(text), characters(piece), MEASURE(text) - MEASURE(piece));
+|>|
+
+?? Every old piece becomes the new one.
+QUEST replace(SONG text, SONG old, SONG new) REWARD SONG |<|
+  TRIAL (old == "") |<|
+    os.stop("There is no text to replace: the old one is empty");
+  |>|
+  BESTOW join(split(text, old), new);
+|>|
+
+?? So many characters, from this place on. Fewer when the text ends before that.
+QUEST part(SONG text, GOLD start, GOLD size) REWARD SONG |<|
+  SONG all[] = characters(text);
+  GOLD most = MEASURE(all) - start;
+  TRIAL (start < 0 OR most < 0) |<|
+    os.stop("There is no place " + start + " in a text of " + MEASURE(all) + " characters");
+  |>|
+  TRIAL (size < 0) |<|
+    os.stop("A part can't have a size of " + size);
+  |>|
+  BESTOW joinPart(all, "", start, start + LEAST(size, most) - 1);
+|>|
+
+?? The same text a number of times.
+QUEST repeat(SONG text, GOLD times) REWARD SONG |<|
+  TRIAL (times < 0) |<|
+    os.stop("A text can't be repeated " + times + " times");
+  |>|
+  SONG result;
+  ?? Twice as much every round, so many times take only a few rounds
+  PROPHECY (times > 0 AND text != "") |<|
+    TRIAL (times % 2 == 1) |<|
+      result += text;
+    |>|
+    times /= 2;
+    TRIAL (times > 0) |<|
+      text += text;
+    |>|
+  |>|
+  BESTOW result;
+|>|
+
+?? Cuts a text at every separator: split("a,b", ",") has "a" and "b".
+QUEST split(SONG text, SONG separator) REWARD SONG[] |<|
+  SONG all[] = characters(text);
+  SONG wanted[] = characters(separator);
+  GOLD size = MEASURE(wanted);
+  TRIAL (size == 0) |<|
+    BESTOW all;
+  |>|
+
+  GOLD count = 1;
+  GOLD at = findFrom(all, wanted, 0);
+  PROPHECY (at >= 0) |<|
+    count += 1;
+    at = findFrom(all, wanted, at + size);
+  |>|
+
+  SONG pieces[count];
+  GOLD start;
+  CHRONO (GOLD i PAST 0 FUTURE count - 2) |<|
+    at = findFrom(all, wanted, start);
+    pieces[i] = joinPart(all, "", start, at - 1);
+    start = at + size;
+  |>|
+  pieces[count - 1] = joinPart(all, "", start, MEASURE(all) - 1);
+  BESTOW pieces;
+|>|
+
+?? One text of all the pieces, with the separator between them.
+QUEST join(SONG pieces[], SONG separator) REWARD SONG |<|
+  BESTOW joinPart(pieces, separator, 0, MEASURE(pieces) - 1);
+|>|
+
+?? Every character by itself: characters("abc") has "a", "b" and "c".
+QUEST characters(SONG text) REWARD SONG[] |<|
+  SONG all[MEASURE(text)];
+  GOLD i;
+  HERMES (SONG one IN text) |<|
+    all[i] = one;
+    i += 1;
+  |>|
+  BESTOW all;
+|>|
+
+?? The number that computers have for the first character: code("A") is 65.
+QUEST code(SONG text) REWARD GOLD;
+
+?? The character that has this number: letter(65) is "A".
+QUEST letter(GOLD code) REWARD SONG |<|
+  TRIAL (code < 0 OR code > 1114111 OR code >= 55296 AND code <= 57343) |<|
+    os.stop("There is no character with number " + code);
+  |>|
+  BESTOW encode(code);
+|>|
+
+QUEST encode(GOLD code) REWARD SONG;
+
+?* Joins the pieces from first to last. It joins each half by itself, because
+   adding them one by one would copy the first ones again and again. *?
+QUEST joinPart(SONG pieces[], SONG separator, GOLD first, GOLD last) REWARD SONG |<|
+  TRIAL (first > last) |<|
+    BESTOW "";
+  |>|
+  TRIAL (first == last) |<|
+    BESTOW pieces[first];
+  |>|
+  GOLD middle = (first + last) / 2;
+  SONG half = joinPart(pieces, separator, first, middle);
+  BESTOW half + separator + joinPart(pieces, separator, middle + 1, last);
+|>|
+
+QUEST findFrom(SONG all[], SONG wanted[], GOLD start) REWARD GOLD |<|
+  CHRONO (GOLD at PAST GREATEST(start, 0) FUTURE MEASURE(all) - MEASURE(wanted)) |<|
+    TRIAL (isAt(all, wanted, at)) |<|
+      BESTOW at;
+    |>|
+  |>|
+  BESTOW -1;
+|>|
+
+QUEST isAt(SONG all[], SONG wanted[], GOLD place) REWARD FATE |<|
+  TRIAL (place < 0 OR MEASURE(wanted) > MEASURE(all) - place) |<|
+    BESTOW CURSED;
+  |>|
+  CHRONO (GOLD i PAST 0 FUTURE MEASURE(wanted) - 1) |<|
+    TRIAL (all[place + i] != wanted[i]) |<|
+      BESTOW CURSED;
+    |>|
+  |>|
+  BESTOW BLESSED;
+|>|
+
+QUEST isSpace(SONG one) REWARD FATE |<|
+  GOLD at = code(one);
+  TRIAL (at <= 32) |<|
+    BESTOW at == 32 OR at >= 9 AND at <= 13;
+  |>|
+  BESTOW at == 160 OR at >= 8192 AND at <= 8203 OR at == 8239 OR at == 12288 OR at == 65279;
+|>|
+
+QUEST capital(SONG one) REWARD SONG |<|
+  GOLD at = code(one);
+  TRIAL (at < 224) |<|
+    TRIAL (at >= 97 AND at <= 122) |<|
+      BESTOW encode(at - 32);
+    |>|
+    BESTOW one;
+  |>|
+  TRIAL (at <= 254 AND at != 247 OR at >= 945 AND at <= 971 AND at != 962 OR at >= 1072 AND at <= 1103) |<|
+    BESTOW encode(at - 32);
+  |>|
+  TRIAL (at >= 1104 AND at <= 1119) |<|
+    BESTOW encode(at - 80);
+  |>|
+  GOLD first = pairOf(at);
+  TRIAL (first >= 0) |<|
+    BESTOW encode(first);
+  |>|
+  BESTOW other(one, SMALL, CAPITALS);
+|>|
+
+QUEST small(SONG one) REWARD SONG |<|
+  GOLD at = code(one);
+  TRIAL (at < 192) |<|
+    TRIAL (at >= 65 AND at <= 90) |<|
+      BESTOW encode(at + 32);
+    |>|
+    BESTOW one;
+  |>|
+  TRIAL (at <= 222 AND at != 215 OR at >= 913 AND at <= 939 AND at != 930 OR at >= 1040 AND at <= 1071) |<|
+    BESTOW encode(at + 32);
+  |>|
+  TRIAL (at >= 1024 AND at <= 1039) |<|
+    BESTOW encode(at + 80);
+  |>|
+  GOLD first = pairOf(at);
+  TRIAL (first >= 0) |<|
+    BESTOW encode(first + 1);
+  |>|
+  BESTOW other(one, CAPITALS, SMALL);
+|>|
+
+?* Many alphabets have the small letter right behind its capital. This gives the
+   number of that capital for both, or -1 for a letter that isn't like that. *?
+QUEST pairOf(GOLD at) REWARD GOLD |<|
+  TRIAL (at >= 256 AND at <= 303 OR at >= 306 AND at <= 311 OR at >= 330 AND at <= 375
+    OR at >= 1120 AND at <= 1153 OR at >= 1162 AND at <= 1215 OR at >= 1232 AND at <= 1327
+    OR at >= 7680 AND at <= 7829 OR at >= 7840 AND at <= 7935) |<|
+    BESTOW at - at % 2;
+  |>|
+  TRIAL (at >= 313 AND at <= 328 OR at >= 377 AND at <= 382) |<|
+    BESTOW at - (at + 1) % 2;
+  |>|
+  BESTOW -1;
+|>|
+
+?* The letters that follow no rule, each at the same place in both *?
+PANDORA SONG SMALL = "ÿάέήίόύώς";
+PANDORA SONG CAPITALS = "ŸΆΈΉΊΌΎΏΣ";
+
+QUEST other(SONG one, SONG these, SONG those) REWARD SONG |<|
+  GOLD i;
+  HERMES (SONG letter IN these) |<|
+    TRIAL (letter == one) |<|
+      BESTOW those[i];
+    |>|
+    i += 1;
+  |>|
+  BESTOW one;
+|>|

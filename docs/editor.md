@@ -6,17 +6,25 @@ of the results moves them to the bottom of the page and back.
 
 ## Files
 
-- **+** in the list of files makes a new one. Other files use it with `SUMMON`
-  and its name. The pencil renames a file and the bin deletes it. Library files come with Mythos, and can only be read.
+- **+** makes a new file. Other files use it with `SUMMON` and its name.
+- Type a `/` in the name to put it in a folder, or press the **+** of a folder.
+  `tools/dice` is `SUMMON "tools.dice";` in other files.
+- Click a folder to open or close it. Drag a file to a folder to move it there.
+- The pencil renames a file or a folder, and the bin deletes it. When a file gets
+  another name or folder, the `SUMMON`s of your other files change along.
 - A file with a triangle in front of it has an `OLYMPUS`, so it can run.
+- **Library** files come with Mythos, and can only be read.
+- **Saved by programs** has the files that programs made with `std.files`. Click
+  one to read, download or delete it.
 - Closing a tab doesn't delete the file. Click it in the list to open it again.
 - **File > Open** adds `.myth` files from your computer, and **Download** saves
-  the file you are looking at.
+  the file you are looking at. You can also open `.txt`, `.csv` and `.json` files,
+  which programs can then read with `std.files`.
 - **Examples** adds a finished program, with the files it needs.
 
-Everything is kept in your browser, also when you close the page. It isn't sent
-to anyone else and doesn't follow you to another computer, so download what you
-want to keep.
+Everything is kept in your browser, also when you close the page. The server gets
+it to compile and run it, and forgets it after that. It doesn't follow you to
+another computer, so download what you want to keep.
 
 ## While you type
 
@@ -32,15 +40,59 @@ want to keep.
 
 ## Run
 
-**Run** compiles the file you are looking at. If it has no `OLYMPUS`, the
-program that summons it runs instead. The terminal shows each
+**Run** compiles the file you are looking at and then runs it. If it has no
+`OLYMPUS`, the program that summons it runs instead. The terminal shows each
 [step of the compiler](compiler.md), and then what the program does.
+
+**Compile** only does the first half. Use it to see if a program is right, or to
+look at its tokens and its WebAssembly.
+
+The first line in the terminal is the command that does the same as the button,
+and the blue lines are the calls that the page makes:
+
+| Call | What it does |
+| --- | --- |
+| `POST /api/lexxer/compile/` | **Compile**: sends your text to the server, which compiles it |
+| `POST /api/lexxer/run/` | **Run**: the same, and then it runs the program |
+| `node --permission … myth/locked.mjs` | what the server starts for both: a process that can only read the folder `myth`, with the compiler in it |
+
+The steps below those lines are the parts of the compiler, with the time that each
+of them took.
 
 When a program asks for something with `OFFER`, type your answer below its
 output and press Enter. **Stop** ends a program that is still running.
 
+A program on the page can be busy for 10 seconds, without the time that it waits
+for you. It can show 10,000 lines, and have 50 files with 1,000,000 bytes in
+them. On your own computer there are no such limits.
+
 The other tabs show the **Problems** in this file and in what it summons, the
 **Tokens** that the compiler found, and the **WebAssembly** that it made.
+
+## Commands
+
+You can also type commands in the terminal, below its last line:
+
+```
+$ myth hello.myth --run
+Hello from Olympus!
+```
+
+| Command | What it does |
+| --- | --- |
+| `myth hello.myth` | compile it, and show the steps |
+| `myth hello.myth --run` | compile and run it, and only show what it shows |
+| `myth hello.myth --compile --run` | both, like the **Run** button |
+| `myth hello.myth --format` | tidy the spacing of the file first |
+| `myth hello.myth --wat` | show the WebAssembly |
+| `ls` and `ls tools` | show your files, or those in a folder |
+| `cat hello.myth` | show what is in a file |
+| `clear` | empty the terminal |
+| `help` | show these commands |
+
+Tab fills in the rest of a name, the up arrow brings back what you typed before,
+and Ctrl+C stops a program. The `myth` command on your own computer has the same
+options.
 
 ## Guide
 
@@ -66,4 +118,6 @@ On a Mac, use Cmd in place of Ctrl for the first four.
 | Shift+Alt+F | format |
 | Ctrl+Space | show suggestions |
 | Ctrl+Shift+Space | show parameter help |
+| Ctrl+C | in the terminal: stop the program |
+| Ctrl+L | in the terminal: empty it |
 | F11 | give the editor the whole page, Esc goes back |

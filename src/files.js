@@ -12,12 +12,18 @@ const read = context =>
   new Map(
     context
       .keys()
-      .map(path => [path.slice(2, -".myth".length), unixLines(context(path))])
+      // "./tools/dice.myth" is "tools.dice" for SUMMON
+      .map(path => [
+        path.slice(2, -".myth".length).replace(/\//g, "."),
+        unixLines(context(path))
+      ])
   );
 
 /** Maps from the name of a file to its text. */
-export const EXAMPLES = read(require.context("../examples", false, /\.myth$/));
-export const LIBRARY = read(require.context("../library", false, /\.myth$/));
+export const EXAMPLES = read(require.context("../examples", true, /\.myth$/));
+export const LIBRARY = read(
+  require.context("../myth/library", true, /\.myth$/)
+);
 
 let lastId = 0;
 

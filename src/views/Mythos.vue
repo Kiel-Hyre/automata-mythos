@@ -32,10 +32,23 @@
         text
         class="menu-button"
         title="Tidy the spacing (Shift+Alt+F)"
+        aria-label="Format"
         :loading="formatting"
         @click="format"
       >
-        Format
+        <v-icon size="13" class="only-narrow">fa-align-left</v-icon>
+        <span class="only-wide">Format</span>
+      </v-btn>
+      <v-btn
+        outlined
+        class="menu-button"
+        title="Compile without running"
+        aria-label="Compile"
+        :loading="compiling && !willRun"
+        @click="compile"
+      >
+        <v-icon size="13" class="only-narrow">fa-hammer</v-icon>
+        <span class="only-wide">Compile</span>
       </v-btn>
       <v-btn
         v-if="running"
@@ -56,8 +69,8 @@
         depressed
         light
         title="Compile and run (Ctrl+Enter)"
-        :loading="compiling"
-        @click="execute"
+        :loading="compiling && willRun"
+        @click="run"
       >
         <v-icon left size="12">fa-play</v-icon>Run
       </v-btn>
@@ -77,10 +90,15 @@
         slot="first"
         :files="files"
         :active-id="activeId"
+        :saved="Object.keys(saved).sort()"
         @show="openFromList"
+        @show-saved="shown = $event"
         @rename="askName"
-        @delete="remove"
-        @new="askName(null)"
+        @rename-folder="askFolder"
+        @move="move"
+        @delete="remove([$event])"
+        @delete-folder="remove(filesIn($event), $event)"
+        @new="askName(null, $event)"
       />
       <split-panes
         slot="second"
@@ -170,7 +188,13 @@
               ref="terminal"
               :lines="lines"
               :status="status"
+              :paths="paths"
+              :example="`myth ${pathOf(mainToRun)} --run`"
+              :is-quiet="isTyped"
               @answer="answer"
+              @command="type"
+              @options="print([{ kind: 'note', text: $event.join('   ') }])"
+              @stop="stop"
               @locate="locate"
             />
 
@@ -197,7 +221,7 @@
                 <span class="problem-text" v-text="problem.message" />
                 <span v-if="problem.line" class="position">
                   <template v-if="problem.file !== file.name"
-                    >{{ problem.file }}.myth,
+                    >{{ pathOf(problem.file) }},
                   </template>
                   Ln {{ problem.line }}, Col {{ problem.char_line }}
                 </span>
@@ -260,7 +284,7 @@
     <input
       ref="fileUpload"
       type="file"
-      accept=".myth"
+      accept=".myth,.txt,.csv,.json"
       multiple
       class="d-none"
       @change="uploadFiles"
@@ -269,21 +293,23 @@
     <v-dialog v-model="showNaming" width="420">
       <v-card>
         <v-form @submit.prevent="nameFile">
-          <v-card-title>{{ renamed ? "Rename" : "New file" }}</v-card-title>
+          <v-card-title>{{ namingTitle }}</v-card-title>
           <v-card-text>
             <v-text-field
               v-if="showNaming"
               v-model="newName"
               autofocus
               filled
-              label="File name"
-              suffix=".myth"
+              :label="renamedFolder ? 'Name of the folder' : 'File name'"
+              :suffix="renamedFolder ? '' : '.myth'"
               maxlength="100"
               persistent-hint
               :hint="
-                `Use it in other files with SUMMON &quot;${toName(
-                  newName
-                )}&quot;;`
+                renamedFolder
+                  ? 'The SUMMONs of your other files change along'
+                  : `Use it in other files with SUMMON &quot;${toName(
+                      newName
+                    )}&quot;; and put a / in the name for a folder`
               "
               :error-messages="newName ? nameProblem : ''"
             />
@@ -301,10 +327,32 @@
               light
               :disabled="Boolean(nameProblem)"
             >
-              {{ renamed ? "Rename" : "Create" }}
+              {{ renamed || renamedFolder ? "Rename" : "Create" }}
             </v-btn>
           </v-card-actions>
         </v-form>
+      </v-card>
+    </v-dialog>
+    <v-dialog :value="Boolean(shown)" width="640" @input="shown = ''">
+      <v-card v-if="shown">
+        <v-card-title>{{ shown }}</v-card-title>
+        <v-card-text>
+          <pre
+            v-if="saved[shown]"
+            class="saved-text"
+            tabindex="0"
+            v-text="saved[shown]"
+          />
+          <p v-else class="empty">This file is empty.</p>
+        </v-card-text>
+        <v-card-actions>
+          <v-btn text class="text-none" @click="removeSaved">Delete</v-btn>
+          <v-spacer />
+          <v-btn text class="text-none" @click="downloadSaved">
+            Download
+          </v-btn>
+          <v-btn text class="text-none" @click="shown = ''">Close</v-btn>
+        </v-card-actions>
       </v-card>
     </v-dialog>
   </div>
@@ -340,6 +388,9 @@
 .menu-button {
   padding: 0 10px !important;
   min-width: 0 !important;
+}
+.only-narrow {
+  display: none;
 }
 .run {
   width: 84px;
@@ -436,6 +487,15 @@ main.panes {
   height: 100%;
   overflow: auto;
 }
+.saved-text {
+  max-height: 50vh;
+  overflow: auto;
+  color: #ccc;
+  font-family: "Fira Mono", monospace;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .empty {
   padding: 14px 16px;
   color: #b0b0b0;
@@ -501,6 +561,12 @@ main.panes {
   }
   .run {
     width: 76px;
+  }
+  .only-narrow {
+    display: inline-flex;
+  }
+  .only-wide {
+    display: none;
   }
   .pane-bar .position {
     display: none;

@@ -1,0 +1,52 @@
+?? A dice game against Hermes. The dice are in a library of its own, see
+?? tools/dice.myth, and the best score is kept in a file.
+
+SUMMON "std.files";
+SUMMON "tools.dice";
+
+PANDORA SONG BEST = "dice-best.txt";
+PANDORA GOLD ROUNDS = 3;
+
+QUEST bestScore() REWARD GOLD |<|
+  TRIAL (std.files.exists(BEST)) |<|
+    BESTOW GOLD(std.files.read(BEST));
+  |>|
+  BESTOW 0;
+|>|
+
+?? Throws two dice for someone, and tells how it went.
+QUEST turn(SONG who) REWARD GOLD |<|
+  GOLD dice[] = tools.dice.roll(2);
+  GOLD points = tools.dice.points(dice);
+  ECHO("  " + who + ": " + tools.dice.draw(dice) + " = " + points);
+  BESTOW points;
+|>|
+
+OLYMPUS |<|
+  ECHO("Two dice, " + ROUNDS + " rounds. The same twice counts double!");
+  GOLD yours;
+  GOLD his;
+  CHRONO (GOLD round PAST 1 FUTURE ROUNDS) |<|
+    SONG _enter;
+    ECHO("Round " + round + ", press Enter to throw");
+    OFFER(_enter);
+    yours += turn("You");
+    his += turn("Hermes");
+  |>|
+
+  ECHO("You have " + yours + " and Hermes has " + his);
+  TRIAL (yours > his) |<|
+    ECHO("You win!");
+  |>| RETRIAL (yours == his) |<|
+    ECHO("Nobody wins");
+  |>| VERDICT |<|
+    ECHO("Hermes wins");
+  |>|
+
+  TRIAL (yours > bestScore()) |<|
+    std.files.write(BEST, SONG(yours));
+    ECHO("That is your best score so far");
+  |>| VERDICT |<|
+    ECHO("Your best score is " + bestScore());
+  |>|
+|>|

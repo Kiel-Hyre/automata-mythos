@@ -1,10 +1,12 @@
-import base64
-
+"""
+What the page asks for. All the work is done by myth, this only passes it on.
+"""
+from django.http import HttpResponse, StreamingHttpResponse
 from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .generate.myth.compiler import check_source, compile_source, format_source
+from . import runs
 
 
 def flatten(errors):
@@ -16,7 +18,11 @@ def flatten(errors):
 
 
 class SourceView(APIView):
-    """Takes the source text of a program and answers something about it."""
+    """
+    Takes the source text of a program and answers something about it. What the
+    answer looks like is in myth/page.mjs.
+    """
+    action = None
     # Open to everyone, so a session cookie from /admin/ shouldn't matter
     authentication_classes = []
     permission_classes = []
@@ -37,78 +43,72 @@ class SourceView(APIView):
                 raise serializers.ValidationError('These files are too big to compile together')
             return files
 
-    class ErrorSerializer(serializers.Serializer):
-        code = serializers.CharField()
-        file = serializers.CharField()
-        line = serializers.IntegerField()
-        char_line = serializers.IntegerField()
-        message = serializers.CharField()
-
-    def post(self, request, *args, **kwargs):
+    def post(self, request):
         serializer = self.InputSerializer(data=request.data)
         if not serializer.is_valid():
-            errors = [
-                {'code': 'request', 'file': None, 'line': 0, 'char_line': 0, 'message': message}
-                for message in flatten(serializer.errors)]
-            return Response({'success': False, 'errors': errors, 'warnings': [], 'data': None},
-                status=status.HTTP_400_BAD_REQUEST)
-
+            return self.refuse(serializer.errors)
         data = serializer.validated_data
-        errors, warnings, data = self.answer(data['raw_data'], data['name'], data['files'])
-        return Response({
-            'success': not errors,
-            'errors': self.ErrorSerializer(errors, many=True).data,
-            'warnings': self.ErrorSerializer(warnings, many=True).data,
-            'data': data,
-        })
+        try:
+            return self.answer(source=data.pop('raw_data'), **data)
+        except runs.NoAnswer as error:
+            return self.refuse(str(error), status.HTTP_503_SERVICE_UNAVAILABLE)
 
-    def answer(self, source, name, files):
-        """Return ``(errors, warnings, data)``."""
-        raise NotImplementedError
+    def answer(self, **request):
+        return HttpResponse(runs.ask(action=self.action, **request), content_type='application/json')
+
+    def refuse(self, errors, code=status.HTTP_400_BAD_REQUEST):
+        errors = [
+            {'code': 'request', 'file': None, 'line': 0, 'char_line': 0, 'message': message}
+            for message in flatten(errors)]
+        return Response({'success': False, 'errors': errors, 'warnings': [], 'data': None}, status=code)
 
 
-class LexxerExecuteView(SourceView):
-    """
-    Compiles a program. The browser is what runs it, so nothing a visitor
-    writes is ever executed on the server.
-    """
-
-    class LexOutputSerializer(serializers.Serializer):
-        type = serializers.CharField()
-        value = serializers.CharField()
-        description = serializers.CharField()
-        lineno = serializers.IntegerField()
-        char_line = serializers.IntegerField()
-
-    class StepSerializer(serializers.Serializer):
-        name = serializers.CharField()
-        detail = serializers.CharField()
-        milliseconds = serializers.FloatField()
-        success = serializers.BooleanField()
-
-    def answer(self, source, name, files):
-        result = compile_source(source, name, files)
-        return result.errors, result.warnings, {
-            'files': result.files,  # an error while running says which by number
-            'steps': self.StepSerializer(result.steps, many=True).data,
-            'lexical': self.LexOutputSerializer(result.tokens, many=True).data,
-            'syntax': not any(error.code in ('lexical', 'syntax') for error in result.errors),
-            'wasm': base64.b64encode(result.wasm).decode() if result.wasm else None,
-            'wat': result.wat,
-        }
+class LexxerCompileView(SourceView):
+    """Compiles a program, without running it."""
+    action = 'compile'
 
 
 class LexxerCheckView(SourceView):
     """Finds errors and warnings while someone is typing."""
-
-    def answer(self, source, name, files):
-        result = check_source(source, name, files)
-        return result.errors, result.warnings, None
+    action = 'check'
 
 
 class LexxerFormatView(SourceView):
     """Tidies the spacing of a program that has no syntax errors."""
+    action = 'format'
 
-    def answer(self, source, name, files):
-        formatted, errors = format_source(source, name)
-        return errors, [], {'formatted': formatted}
+
+class LexxerRunView(SourceView):
+    """
+    Compiles a program and runs it. The answer comes bit by bit, with a line of
+    JSON for each thing that happens: first what the compiler made of it, then
+    what the program does.
+    """
+
+    class InputSerializer(SourceView.InputSerializer):
+        # What std.files can read: {"notes.txt": text}
+        saved = serializers.DictField(
+            required=False, default=dict, child=serializers.CharField(
+                allow_blank=True, trim_whitespace=False, max_length=1_000_000))
+
+    def answer(self, **request):
+        response = StreamingHttpResponse(runs.stream(**request), content_type='application/x-ndjson')
+        # So that what stands between here and the page doesn't save it up
+        response['Cache-Control'] = 'no-cache'
+        response['X-Accel-Buffering'] = 'no'
+        return response
+
+
+class LexxerAnswerView(APIView):
+    """Takes what someone typed for an OFFER, to the program that waits for it."""
+    authentication_classes = []
+    permission_classes = []
+
+    class InputSerializer(serializers.Serializer):
+        text = serializers.CharField(allow_blank=True, trim_whitespace=False, max_length=10_000)
+
+    def post(self, request, run):
+        serializer = self.InputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        is_waiting = runs.answer(str(run), serializer.validated_data['text'])
+        return Response(status=status.HTTP_204_NO_CONTENT if is_waiting else status.HTTP_404_NOT_FOUND)

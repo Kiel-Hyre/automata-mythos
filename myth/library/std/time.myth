@@ -1,0 +1,119 @@
+?? Dates, and waiting. A date is a SONG like "2026-12-31".
+??
+?? A QUEST that ends in ; can't be done in Mythos, because only the computer has a
+?? clock. Node.js does it while your program runs, and the line above it says how.
+?? See myth/runner/computer.mjs.
+
+SUMMON "basics";
+SUMMON "std.os" AS os;
+SUMMON "std.string" AS string;
+
+?? The date and time, like "2026-12-31 23:59:59".
+?? Node.js: new Date()
+QUEST now() REWARD SONG;
+
+?? The date, like "2026-12-31".
+QUEST today() REWARD SONG |<|
+  BESTOW string.part(now(), 0, 10);
+|>|
+
+?? Milliseconds since the start of 1970. Take two of these and subtract them to
+?? know how long something took.
+?? Node.js: Date.now()
+QUEST clock() REWARD GOLD;
+
+?? Does nothing for this many milliseconds.
+?? Node.js: setTimeout
+QUEST sleep(GOLD milliseconds);
+
+?? The name of the day, like "Thursday".
+QUEST weekday(SONG date) REWARD SONG |<|
+  ?? 1970 began on a Thursday
+  SONG names[] = {"Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"};
+  BESTOW names[(dayNumber(date) % 7 + 7) % 7];
+|>|
+
+?? How many days there are from one date to another.
+QUEST days(SONG start, SONG end) REWARD GOLD |<|
+  BESTOW dayNumber(end) - dayNumber(start);
+|>|
+
+?? The date so many days later, or earlier for a number below 0.
+QUEST later(SONG date, GOLD days) REWARD SONG |<|
+  GOLD day = dayNumber(date);
+  ?? From 0001-01-01 to 9999-12-31
+  TRIAL (days < -719162 - day OR days > 2932896 - day) |<|
+    os.stop("That date is too far away");
+  |>|
+  BESTOW dateOf(day + days);
+|>|
+
+QUEST noDate(SONG date) |<|
+  os.stop("\"" + date + "\" is not a date like 2026-12-31");
+|>|
+
+QUEST monthSize(GOLD year, GOLD month) REWARD GOLD |<|
+  TRIAL (month == 2) |<|
+    TRIAL (year % 4 == 0 AND (year % 100 != 0 OR year % 400 == 0)) |<|
+      BESTOW 29;
+    |>|
+    BESTOW 28;
+  |>|
+  TRIAL (month == 4 OR month == 6 OR month == 9 OR month == 11) |<|
+    BESTOW 30;
+  |>|
+  BESTOW 31;
+|>|
+
+?* How many days a date is after 1970-01-01. A year starts in March here, so the
+   day that is only there sometimes is the last one. *?
+QUEST dayNumber(SONG date) REWARD GOLD |<|
+  SONG all[] = string.characters(date);
+  TRIAL (MEASURE(all) < 10) |<|
+    noDate(date);
+  |>|
+  CHRONO (GOLD i PAST 0 FUTURE 9) |<|
+    FATE isLine = i == 4 OR i == 7;
+    TRIAL (isLine AND all[i] != "-" OR NOT isLine AND (all[i] < "0" OR all[i] > "9")) |<|
+      noDate(date);
+    |>|
+  |>|
+  GOLD year = GOLD(all[0] + all[1] + all[2] + all[3]);
+  GOLD month = GOLD(all[5] + all[6]);
+  GOLD day = GOLD(all[8] + all[9]);
+  TRIAL (year == 0 OR month < 1 OR month > 12 OR day < 1 OR day > monthSize(year, month)) |<|
+    noDate(date);
+  |>|
+
+  TRIAL (month <= 2) |<|
+    year -= 1;
+    month += 12;
+  |>|
+  day += (153 * (month - 3) + 2) / 5 - 1;
+  BESTOW year * 365 + year / 4 - year / 100 + year / 400 + day - 719468;
+|>|
+
+QUEST dateOf(GOLD number) REWARD SONG |<|
+  ?? The year of so many days can be one too high, never too low
+  number += 719468;
+  GOLD year = number * 400 / 146097 + 1;
+  GOLD start = year * 365 + year / 4 - year / 100 + year / 400;
+  PROPHECY (start > number) |<|
+    year -= 1;
+    start = year * 365 + year / 4 - year / 100 + year / 400;
+  |>|
+  GOLD day = number - start;
+  GOLD month = (5 * day + 2) / 153;
+  day -= (153 * month + 2) / 5 - 1;
+  month += 3;
+  TRIAL (month > 12) |<|
+    month -= 12;
+    year += 1;
+  |>|
+  BESTOW digits(year, 4) + "-" + digits(month, 2) + "-" + digits(day, 2);
+|>|
+
+QUEST digits(GOLD number, GOLD size) REWARD SONG |<|
+  SONG text = SONG(number);
+  BESTOW string.repeat("0", size - MEASURE(text)) + text;
+|>|

@@ -1,0 +1,26 @@
+?? Asks the internet what the weather is like. The web page doesn't let programs
+?? do that, so run this one on your own computer: myth weather.myth --run
+
+SUMMON "std.http";
+SUMMON "std.json" AS json;
+
+PANDORA SONG CITIES = "https://geocoding-api.open-meteo.com/v1/search?count=1&name=";
+PANDORA SONG WEATHER = "https://api.open-meteo.com/v1/forecast?current=temperature_2m,wind_speed_10m";
+
+OLYMPUS |<|
+  SONG city;
+  ECHO("Which city?");
+  OFFER(city);
+
+  SONG found = std.http.get(CITIES + std.http.encode(city));
+  TRIAL (json.has(found, "results.0")) |<|
+    SONG place = "&latitude=" + json.get(found, "results.0.latitude")
+      + "&longitude=" + json.get(found, "results.0.longitude");
+    SONG weather = std.http.get(WEATHER + place);
+    ECHO(json.get(found, "results.0.name") + ", " + json.get(found, "results.0.country"));
+    ECHO("  " + json.get(weather, "current.temperature_2m") + " degrees Celsius");
+    ECHO("  " + json.get(weather, "current.wind_speed_10m") + " km/h wind");
+  |>| VERDICT |<|
+    ECHO("There is no city named " + city);
+  |>|
+|>|

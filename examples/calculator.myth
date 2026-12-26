@@ -1,0 +1,34 @@
+?? QUESTs in a CHEST, and QUESTs that get another QUEST.
+?? Look at maths.myth to see where Maths comes from.
+SUMMON "maths" AS m;
+SUMMON "basics";
+
+?? Goes through the whole list, and how decides what happens with each number.
+QUEST combine(GOLD list[], QUEST<GOLD> how(GOLD a, GOLD b)) REWARD GOLD |<|
+  GOLD result = list[0];
+  CHRONO (GOLD i PAST 1 FUTURE MEASURE(list) - 1) |<|
+    result = how(result, list[i]);
+  |>|
+  BESTOW result;
+|>|
+
+?? Gives back a QUEST, so the caller can run it.
+QUEST pick(SONG sign) REWARD QUEST<GOLD>(GOLD a, GOLD b) |<|
+  TRIAL (sign == "+") |<|
+    BESTOW m.plus;
+  |>|
+  BESTOW m.times;
+|>|
+
+OLYMPUS |<|
+  m.Maths math;
+  ECHO("2 + 3 = " + math.add(2, 3));
+  ECHO("2 * 3 = " + math.multiply(2, 3));
+
+  GOLD list[] = {1, 2, 3, 4};
+  ECHO("1 + 2 + 3 + 4 = " + combine(list, math.add));
+  ECHO("1 * 2 * 3 * 4 = " + combine(list, math.multiply));
+
+  QUEST<GOLD> chosen = pick("+");
+  ECHO("20 + 22 = " + chosen(20, 22));
+|>|
