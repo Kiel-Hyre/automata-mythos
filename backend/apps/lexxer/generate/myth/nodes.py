@@ -125,6 +125,7 @@ class Param(Node):
 class Chest(Node):
     name: str
     fields: List[Var]
+    info: Any = field(default=None, init=False)  # checker
 
 
 @dataclass(eq=False)

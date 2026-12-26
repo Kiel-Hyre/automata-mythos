@@ -48,8 +48,9 @@ class ArrayType(Type):
 
 
 class ChestType(Type):
-    def __init__(self, name):
-        super().__init__(name)
+    def __init__(self, chest, name):
+        super().__init__(name)  # as messages show it
+        self.chest = chest
         self.fields = {}  # name -> FieldInfo, filled in by the checker
         # Filled in by place_fields, see runtime.py for what it looks like
         self.byte_size = 0
@@ -72,6 +73,13 @@ class FieldInfo:
         self.type = type
         self.offset = 0
         self.constant = var.constant
+
+
+def innermost(type):
+    """The type of what is in an array, also when that has arrays in it."""
+    while isinstance(type, ArrayType):
+        type = type.item
+    return type
 
 
 def array_of(item, depth):

@@ -208,11 +208,10 @@ def convert(node, wanted):
 
 def used_quests(program):
     """The QUESTs that can run at all, starting from OLYMPUS."""
-    quests = {quest.name: quest for quest in program.quests}
     used, waiting = set(), [program.globals, program.chests, program.body]
     while waiting:
         for node in n.walk(waiting.pop()):
-            if isinstance(node, n.Call) and node.target and node.name not in used:
-                used.add(node.name)
-                waiting.append(quests[node.name].body)
-    return [quest for quest in program.quests if quest.name in used]
+            if isinstance(node, n.Call) and node.target and node.target.node not in used:
+                used.add(node.target.node)
+                waiting.append(node.target.node.body)
+    return [quest for quest in program.quests if quest in used]

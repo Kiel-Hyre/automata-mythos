@@ -29,7 +29,8 @@ class CodeGenerator:
         self.file = files[0]  # the one that code is being made for
         self.module = Module()
         self.function = None
-        self.names = {}  # Symbol -> its WebAssembly name
+        self.names = {}  # Symbol or QuestInfo -> its WebAssembly name
+        self.taken = {}  # how often a name was asked for, see unique
         self.songs = {}  # text -> address
         self.data_end = DATA_START
         self.makers = {}  # type -> the function that creates one
@@ -41,10 +42,12 @@ class CodeGenerator:
         module.imports, runtime = load_runtime()
 
         for var in self.program.globals:
-            name = self.names[var.symbol] = f'$global_{var.name}'
+            name = self.names[var.symbol] = self.unique(f'$global_{var.name}')
             wasm = var.symbol.type.wasm
             module.globals.append((name, wasm, 0.0 if wasm == 'f64' else 0))
 
+        for quest in self.program.quests:
+            self.names[quest.info] = self.unique(f'$quest_{quest.name}')
         quests = [self.quest(quest) for quest in self.program.quests]
         with self.building(Function('$main')) as main:
             for var in self.program.globals:
@@ -152,6 +155,11 @@ class CodeGenerator:
     def emit(self, *instruction):
         self.function.body.append(instruction)
 
+    def unique(self, name):
+        """Two files can both have a QUEST hit. The second is $quest_hit.2"""
+        self.taken[name] = self.taken.get(name, 0) + 1
+        return name if self.taken[name] == 1 else f'{name}.{self.taken[name]}'
+
     def label(self, name):
         self.label_count += 1
         return f'${name}_{self.label_count}'
@@ -209,7 +217,7 @@ class CodeGenerator:
             self.names[param.symbol] = f'${param.name}_{i}'
             params.append((f'${param.name}_{i}', param.symbol.type.wasm))
         reward = quest.info.reward
-        function = Function(f'$quest_{quest.name}', params, reward.wasm)
+        function = Function(self.names[quest.info], params, reward.wasm)
         with self.building(function, quest.file):
             for param, (name, _) in zip(quest.params, params):
                 if param.symbol.type.is_address:
@@ -230,9 +238,9 @@ class CodeGenerator:
 
     def chest_maker(self, type):
         if type not in self.makers:
-            function = self.makers[type] = Function(f'$chest_{type}', result='i32')
-            file = next(c.file for c in self.program.chests if c.name == type.name)
-            with self.building(function, file):
+            name = self.unique(f'$chest_{type.chest.name}')
+            function = self.makers[type] = Function(name, result='i32')
+            with self.building(function, type.chest.file):
                 chest = self.local('chest', 'i32')
                 self.emit('i32.const', type.byte_size)
                 self.emit('call', '$new_block')
@@ -258,7 +266,8 @@ class CodeGenerator:
             while isinstance(base, ArrayType):
                 depth, base = depth + 1, base.item
             sizes = [(f'$size_{i}', 'i64') for i in range(depth)]
-            function = self.makers[type] = Function(f'$array_{base}_{depth}',
+            item = base.chest.name if isinstance(base, ChestType) else base
+            function = self.makers[type] = Function(self.unique(f'$array_{item}_{depth}'),
                 sizes + [('$line', 'i32'), ('$col', 'i32')], 'i32')
             with self.building(function):
                 array = self.local('array', 'i32')
@@ -520,6 +529,15 @@ class CodeGenerator:
         else:
             self.emit(wasm + '.const', 1.0 if wasm == 'f64' else 1)
         self.emit('local.set', day)
+        if wasm == 'f64':
+            # 0.1 + 0.1 + 0.1 is a tiny bit more than 0.3. That still counts as
+            # FUTURE, so let it go on for a millionth of a step.
+            self.emit('local.get', future)
+            self.emit('local.get', day)
+            self.emit('f64.const', 1e-6)
+            self.emit('f64.mul')
+            self.emit('f64.add')
+            self.emit('local.set', future)
 
         zero = (wasm + '.const', 0.0 if wasm == 'f64' else 0)
         if node.day and not constant_number(node.day):
@@ -686,7 +704,7 @@ class CodeGenerator:
         for index, arg in enumerate(node.args):
             self.operand(arg, *node.args[index + 1:])
         if node.target:
-            self.emit('call', f'$quest_{node.name}')
+            self.emit('call', self.names[node.target])
         elif node.name in PRIMITIVES:
             self.convert(node, node.args[0].type, node.type)
         elif node.name == 'GEMINI':

@@ -10,11 +10,13 @@ from .errors import SEMANTIC, MythError
 from .library import BASICS, NATIVE, QUESTS
 from .datatypes import (
     FATE, GOLD, NONE, NOTHING, PRIMITIVES, SILVER, SONG, UNKNOWN,
-    ArrayType, ChestType, FieldInfo, array_of
+    ArrayType, ChestType, FieldInfo, array_of, innermost
 )
 
 MAX_GOLD = 2 ** 63 - 1
 NUMBERS = (GOLD, SILVER)
+
+BUILT_IN = 'built in'  # instead of the node of a QUEST, for the ones in NATIVE
 
 # GOLD(x) and the others, with what they can convert
 CONVERSIONS = {
@@ -28,7 +30,7 @@ CONVERSIONS = {
 class Symbol:
     """A variable, parameter or constant."""
 
-    def __init__(self, node, type, file, constant=False, is_global=False, hides=None):
+    def __init__(self, node, type, file, constant=False, is_global=False):
         self.name = node.name
         self.node = node
         self.type = type
@@ -37,7 +39,7 @@ class Symbol:
         self.file = file
         self.is_counted = False  # by the CHRONO that declares it
         # For the linter
-        self.hides = hides  # the Symbol of an outer block with this name
+        self.hides = None  # the Symbol of an outer block with this name
         self.reads = 0
         self.writes = 0
         self.is_loop = False
@@ -67,9 +69,10 @@ class Checker:
         self.project = files or {}
         self.file = name  # the one being checked
         self.ERROR_LIST = []
-        self.chests = {}
-        self.quests = {}
-        self.scopes = [{}]
+        # What stands outside every block: name -> {file: its node}
+        self.places = {}
+        self.types = {}  # TypeName -> the type it turned out to be
+        self.scopes = []  # the names inside each block around this place
         self.quest = None  # the QUEST being checked, None in OLYMPUS
         self.inside = []  # enclosing 'loop' and 'hydra' blocks
         # Where a CHEST or an array gets another name, see check_pandoras
@@ -91,31 +94,31 @@ class Checker:
         program = self.program
         files = list(self.summons)
         everything = program.chests + program.quests + program.globals
-        taken = {}
         for node in sorted(everything, key=lambda node: (
                 files.index(node.file), node.line, node.char_line)):
             self.file = node.file
-            other = taken.setdefault(node.name, node)
+            other = self.places.setdefault(node.name, {}).setdefault(node.file, node)
             if other is not node:
-                self.error(node, f"{node.name!r} is already declared "
-                    + (f'on line {other.line}' if other.file == node.file else f'in {other.file}.myth'))
-            elif node.name in NATIVE and BASICS in files:
-                self.error(node, f"{node.name!r} is already declared in {BASICS}.myth")
+                self.error(node, f'{node.name!r} is already declared on line {other.line}')
+        if BASICS in files:
+            for name in NATIVE:
+                self.places.setdefault(name, {})[BASICS] = BUILT_IN
 
+        names = [chest.name for chest in program.chests]
         for chest in program.chests:
-            self.chests.setdefault(chest.name, ChestType(chest.name))
+            is_only = names.count(chest.name) == 1
+            chest.info = ChestType(chest, chest.name if is_only else f'{chest.name} ({chest.file}.myth)')
         for chest in program.chests:
             self.file = chest.file
             self.declare_fields(chest)
-        self.used_chests = {
-            var.type_name.name for chest in program.chests for var in chest.fields
-            if var.type_name.name != chest.name}
+        used = [(chest.info, innermost(field.type))
+            for chest in program.chests for field in chest.info.fields.values()]
+        self.used_chests = {inner for type, inner in used if inner is not type}
         self.check_endless_chests()
         for quest in program.quests:
             self.file = quest.file
             quest.info = QuestInfo(quest, [self.param_type(p) for p in quest.params],
                 self.type_from(quest.reward) if quest.reward else NOTHING)
-            self.quests.setdefault(quest.name, quest.info)
 
         # In order, so a global can only use the ones written above it.
         for var in program.globals:
@@ -124,7 +127,7 @@ class Checker:
         for chest in program.chests:
             self.file = chest.file
             for var in chest.fields:
-                self.check_init(var, self.var_type(var, report=False))
+                self.check_init(var, self.var_type(var))
                 self.hand_over(var.init, var)
         for quest in program.quests:
             self.file = quest.file
@@ -137,7 +140,7 @@ class Checker:
         return self.ERROR_LIST
 
     def declare_fields(self, chest):
-        type = self.chests[chest.name]
+        type = chest.info
         for var in chest.fields:
             field_type = self.var_type(var)
             if var.name in type.fields:
@@ -150,10 +153,8 @@ class Checker:
         """A CHEST that builds itself inside itself would never finish."""
         def needs(type):
             for field in type.fields.values():
-                inner = field.type
-                while isinstance(inner, ArrayType):
-                    inner = inner.item
-                if isinstance(inner, ChestType) and (field.var.init is None or field.var.dims):
+                inner, init = innermost(field.type), field.var.init
+                if isinstance(inner, ChestType) and (init is None or isinstance(init, n.ArrayLit)):
                     yield field.var, inner
 
         def reaches(start, goal, seen):
@@ -162,7 +163,7 @@ class Checker:
                 for _, inner in needs(start) if start not in seen)
 
         for chest in self.program.chests:
-            self.file, type = chest.file, self.chests[chest.name]
+            self.file, type = chest.file, chest.info
             for var, inner in needs(type):
                 if reaches(inner, type, frozenset()):
                     self.error(var, f'{type.name} would contain itself forever. Start it '
@@ -230,19 +231,40 @@ class Checker:
 
     # Names and types
 
-    def type_from(self, type_name, report=True):
-        name = type_name.name
-        found = PRIMITIVES.get(name) or self.chests.get(name)
-        if report and not found:
-            self.unknown('CHEST', type_name, self.chests)
-        elif report and name in self.chests:
-            self.reach(type_name, next(c.file for c in self.program.chests if c.name == name))
-        if report:  # otherwise it is a second look at the same words
-            self.used_chests.add(name)
-        return found or UNKNOWN
+    def outside(self, node):
+        """What a name that is outside every block means in this file: the one
+        in the file itself, or else the one in a file that it SUMMONs."""
+        places = self.places.get(node.name, {})
+        if self.file in places:
+            return places[self.file]
+        near = [file for file in places if file in self.summons[self.file]]
+        if len(near) > 1:
+            return self.error(node, f'{node.name!r} is in {near[0]}.myth and in {near[1]}.myth, '
+                'so it could mean both. Give one of them another name')
+        file = near[0] if near else next(iter(places), None)
+        if file:
+            self.reach(node, file)
+        return places.get(file)
 
-    def var_type(self, var, report=True):
-        return array_of(self.type_from(var.type_name, report), len(var.dims))
+    def outside_names(self, kind):
+        return [name for name, places in self.places.items()
+            if any(isinstance(node, kind) for node in places.values())]
+
+    def type_from(self, type_name):
+        if type_name.name in PRIMITIVES:
+            return PRIMITIVES[type_name.name]
+        if type_name not in self.types:
+            found = self.outside(type_name)
+            if isinstance(found, n.Chest):
+                self.used_chests.add(found.info)
+                found = found.info
+            elif found is not UNKNOWN:
+                found = self.unknown('CHEST', type_name, self.outside_names(n.Chest))
+            self.types[type_name] = found
+        return self.types[type_name]
+
+    def var_type(self, var):
+        return array_of(self.type_from(var.type_name), len(var.dims))
 
     def reach(self, node, file):
         """Only what a file SUMMONs itself can be used in it."""
@@ -275,25 +297,33 @@ class Checker:
         return f'. Did you mean {options[close[0]]!r}?' if close else ''
 
     def add_symbol(self, node, type, constant=False):
-        scope = self.scopes[-1]
-        if node.name in scope and len(self.scopes) > 1:
-            self.error(node, f'{node.name!r} is already declared in this block')
-        hides = next((s[node.name] for s in self.scopes[-2::-1] if node.name in s), None)
-        if hides and hides.file not in (self.file, *self.summons[self.file]):
-            hides = None
-        scope[node.name] = Symbol(node, type, self.file, constant, len(self.scopes) == 1, hides)
-        self.symbols.append(scope[node.name])
-        return scope[node.name]
+        symbol = Symbol(node, type, self.file, constant, is_global=not self.scopes)
+        self.symbols.append(symbol)
+        if self.scopes:
+            *around, scope = self.scopes
+            if node.name in scope:
+                self.error(node, f'{node.name!r} is already declared in this block')
+            scope[node.name] = symbol
+            places = self.places.get(node.name, {})
+            outside = [getattr(places.get(file), 'symbol', None)
+                for file in (self.file, *sorted(self.summons[self.file]))]
+            symbol.hides = next(filter(None, [s.get(node.name) for s in reversed(around)] + outside), None)
+        return symbol
 
     def find(self, node):
         for scope in reversed(self.scopes):
             if node.name in scope:
-                self.reach(node, scope[node.name].file)
                 return scope[node.name]
-        if node.name in self.quests or node.name in QUESTS:
+        found = self.outside(node)
+        if found is UNKNOWN:
+            return UNKNOWN
+        if isinstance(found, n.Var) and found.symbol:
+            return found.symbol
+        if isinstance(found, n.Quest) or found is BUILT_IN or not found and node.name in QUESTS:
             return self.error(node, f'{node.name!r} is a QUEST. Call it with {node.name}(...)')
-        names = {name for scope in self.scopes for name in scope}
-        return self.error(node, f'{node.name!r} is not declared' + self.suggest(node.name, names))
+        names = {*self.outside_names(n.Var), *(name for scope in self.scopes for name in scope)}
+        return self.error(node, f'{node.name!r} is not declared'
+            + self.suggest(node.name, names - {node.name}))
 
     # Declarations
 
@@ -318,10 +348,9 @@ class Checker:
                 var.dims[0] = size
         elif var.init is not None:
             found = self.expr(var.init)
-            depth = str(found).count('[]')
-            if depth and depth != len(var.dims) and str(found).startswith(var.type_name.name + '['):
+            if isinstance(found, ArrayType) and found != type and innermost(found) == innermost(type):
                 self.error(var, f'This gets a {found} array, so write '
-                    f"{var.type_name.name} {var.name}{'[]' * depth}")
+                    f"{var.type_name.name} {var.name}{'[]' * str(found).count('[]')}")
                 return
             var.init = self.convert(var.init, type, var.name, checked=True)
 
@@ -607,12 +636,11 @@ class Checker:
         if node.name == 'GEMINI':
             return self.twin(node, *args)
         for scope in reversed(self.scopes):
-            if node.name in scope and node.name not in self.quests:
+            if node.name in scope:
                 return self.error(node, f'{node.name!r} is not a QUEST')
-        if node.name in self.quests:
-            quest = self.quests[node.name]
-            self.reach(node, quest.node.file)
-            node.target = quest
+        found = self.outside(node)
+        if isinstance(found, n.Quest):
+            quest = node.target = found.info
             quest.is_called |= quest is not self.quest
             if len(args) != len(quest.params):
                 self.error(node, f'{node.name} takes {count(len(quest.params))} but got {len(args)}')
@@ -622,13 +650,16 @@ class Checker:
             for arg, param in zip(node.args, quest.node.params):
                 self.hand_over(arg, param)
             return quest.reward
-        if node.name in QUESTS and QUESTS[node.name] not in self.summons:
+        if found is UNKNOWN:
+            return UNKNOWN
+        if found is BUILT_IN:
+            return self.native(node, args)
+        if found:
+            return self.error(node, f'{node.name!r} is not a QUEST')
+        if node.name in QUESTS:
             return self.error(node, f'{node.name} is in {QUESTS[node.name]}.myth. Write '
                 f'SUMMON "{QUESTS[node.name]}"; at the top to use it')
-        if node.name in NATIVE:
-            self.reach(node, BASICS)
-            return self.native(node, args)
-        return self.unknown('QUEST', node, [*self.quests, *QUESTS])
+        return self.unknown('QUEST', node, [*self.outside_names(n.Quest), *QUESTS])
 
     def conversion(self, node, wanted, found):
         if found is not UNKNOWN and found not in CONVERSIONS[wanted]:

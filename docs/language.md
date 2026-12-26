@@ -372,9 +372,12 @@ OLYMPUS |<|
 |>|
 ```
 
-- Two files of one program can't both have a `QUEST hit`, because `hit(ajax, 30)`
-  could then mean either one. That goes for `QUEST`s, `CHEST`s and variables
-  outside a block. Names inside a block are free: every quest can have its own `i`.
+- Every file has its own names. `arena` and `party` can both have a `QUEST hit`,
+  and each one uses its own.
+- A file that summons both can't use `hit`, because it could mean either one.
+  Give one of them another name.
+- When your file has a `hit` too, `hit` means yours. The editor warns you that it
+  hides the other one.
 - A file can only use what is in the files it summons itself. When `main`
   summons `arena`, and `arena` summons `weapons`, then `main` needs its own
   `SUMMON "weapons";` to use what is in there.

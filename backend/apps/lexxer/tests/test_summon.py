@@ -83,12 +83,55 @@ class SummonTests(RunTestCase):
             ('a', 1, "'secret' is in main.myth, which needs this file itself"),
             files={'a': 'QUEST peek() REWARD GOLD |<| BESTOW secret; |>|'})
 
+    def test_every_file_has_its_own_names(self):
+        files = {
+            'lions': '''
+                CHEST Beast |<| SONG name = "lion"; GOLD cubs[2]; |>|
+                GOLD total = 1;
+                QUEST show(Beast b) |<| total += 1; ECHO(b.name + " " + total); |>|
+                QUEST lion() REWARD Beast |<| Beast all[2]; BESTOW all[1]; |>|
+                QUEST roar() |<| show(lion()); |>|
+                ''',
+            'snakes': '''
+                CHEST Beast |<| GOLD length = 3; SONG kind = "snake"; |>|
+                GOLD total = 100;
+                QUEST show(Beast b, GOLD times) |<| total += times; ECHO(b.kind + " " + b.length + " " + total); |>|
+                QUEST hiss() |<| Beast nest[1]; Beast many[1][1]; show(nest[0], 5); show(GEMINI(many[0][0]), 5); |>|
+                '''}
+        self.assertPrints('SUMMON "lions"; SUMMON "snakes";' + olympus('roar(); hiss(); roar(); ECHO(lion().name);'),
+            'lion 2', 'snake 3 105', 'snake 3 110', 'lion 3', 'lion', files=files)
+        # Its own name goes before the one from another file
+        self.assertPrints('''
+            SUMMON "lions"; GOLD total = 7; QUEST show(GOLD n) |<| ECHO(n + total); |>|
+            ''' + olympus('show(1); roar(); ECHO(total);'), '8', 'lion 2', '7', files=files)
+        self.assertPrints('SUMMON "basics"; QUEST LEAST(GOLD a) REWARD GOLD |<| BESTOW a * 2; |>|'
+            + olympus('ECHO(LEAST(4)); ECHO(GREATEST(1, 2));'), '8', '2')
+
+    def test_a_name_that_could_mean_two_things(self):
+        files = {
+            'a': 'CHEST Hero |<| GOLD hp; |>| GOLD total; QUEST hit(Hero h) |<| h.hp -= total; |>| QUEST one() |<| |>|',
+            'b': 'CHEST Hero |<| GOLD hp; |>| GOLD total; QUEST hit() |<| |>| GOLD one;'
+                 'QUEST make() REWARD Hero |<| Hero h; BESTOW h; |>| QUEST LEAST() |<| |>|',
+            'c': 'SUMMON "a"; QUEST start() |<| Hero h; hit(h); |>|'}
+        both = "is in a.myth and in b.myth, so it could mean both. Give one of them another name"
+        two = 'SUMMON "a"; SUMMON "b";'
+        self.assertErrors(two + olympus('make();'), files=files)
+        self.assertErrors(two + olympus('hit();\nECHO(total);\nHero h; h.hp = "";\none();'),
+            ('main', 2, "'hit' " + both), ('main', 3, "'total' " + both), ('main', 4, "'Hero' " + both),
+            ('main', 5, "'one' " + both), files=files)
+        self.assertErrors('SUMMON "c"; SUMMON "b";' + olympus('start(); hit();'), files=files)
+        self.assertErrors('SUMMON "basics"; SUMMON "b";' + olympus('ECHO(LEAST(1, 2));'),
+            ('main', 2, "'LEAST' is in b.myth and in basics.myth"), files=files)
+        self.assertErrors('SUMMON "a";\nSUMMON "b";\nQUEST hit() |<| Hero h; |>|' + olympus('hit();'),
+            ('main', 3, "'Hero' " + both), files=files)
+        # Two types with one name are still two types
+        self.assertErrors('SUMMON "b"; CHEST Hero |<| |>|\nQUEST go(Hero hero) |<| |>|' + olympus('go(make());'),
+            ('main', 3, "'hero' of go needs Hero (main.myth) but got Hero (b.myth)"), files=files)
+
     def test_names_that_are_taken(self):
-        self.assertErrors('SUMMON "heroes"; GOLD Hero;\nGOLD zero;' + olympus(''),
-            ('main', 1, "'Hero' is already declared in heroes.myth"),
-            ('main', 2, "'zero' is already declared in weapons.myth"))
-        self.assertErrors('SUMMON "basics"; GOLD LEAST; GOLD SORT;' + olympus(''),
-            *[('main', 1, 'already declared in basics.myth')] * 2)
+        self.assertErrors('GOLD hero;\nQUEST hero() |<| |>|\nCHEST hero |<| |>|' + olympus(''),
+            ('main', 2, "'hero' is already declared on line 1"), ('main', 3, "'hero' is already declared on line 1"))
+        self.assertErrors(olympus('Hero(1);', 'heroes'), ('main', 2, "'Hero' is not a QUEST"))
 
     def test_warnings(self):
         def warnings(source, name='main'):
@@ -100,6 +143,10 @@ class SummonTests(RunTestCase):
             ('main', 1, 'Nothing from heroes.myth is used'),
             ('main', 2, "'START' hides the one in heroes.myth. Give one of them another name")])
         self.assertEqual(warnings(olympus('GOLD MIGHT = START; ECHO(MIGHT);', 'heroes')), [])
+        self.assertEqual(warnings('''SUMMON "heroes"; SUMMON "basics"; QUEST hurt() |<| ECHO(START); |>|
+            QUEST zero() |<| |>| QUEST SORT() |<| zero(); ECHO(LEAST(1, 2)); |>|''' + olympus('hurt(); SORT();')), [
+            ('main', 1, "'hurt' hides the one in heroes.myth. Give one of them another name"),
+            ('main', 2, "'SORT' hides the one in basics.myth. Give one of them another name")])
         self.assertEqual(warnings('SUMMON "heroes"; SUMMON "heroes";' + olympus('ECHO(START);')),
             [('main', 1, 'heroes.myth is already summoned')])
 

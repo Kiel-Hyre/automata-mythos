@@ -21,11 +21,11 @@ class Linter:
     def lint(self):
         """Return the warnings for a program that the checker found no errors in."""
         name, program = self.checker.name, self.checker.program
+        self.parts = [part for part in program.chests + program.quests + program.globals
+            if part.file == name]
         self.lint_names()
         self.lint_summons()
-        parts = [part for part in program.chests + program.quests + program.globals
-            if part.file == name]
-        for node in n.walk(parts + [n.Olympus(0, 0, program.body or [])]):
+        for node in n.walk(self.parts + [n.Olympus(0, 0, program.body or [])]):
             for block in node.blocks():
                 self.lint_block(block)
             rule = getattr(self, 'lint_' + type(node).__name__, None)
@@ -53,11 +53,16 @@ class Linter:
                 self.warn(symbol.node, f'{symbol.name!r} is given values that are never used')
             else:
                 self.warn(symbol.node, f'{symbol.name!r} is never used')
+        for part in self.parts:
+            for file in sorted(checker.summons[checker.name]):
+                if file in checker.places[part.name]:
+                    self.warn(part, f'{part.name!r} hides the one in {file}.myth. '
+                        'Give one of them another name')
         for quest in checker.program.quests:
             if quest.file == checker.name and not shared and not quest.info.is_called:
                 self.warn(quest, f'{quest.name!r} is never called')
         for chest in checker.program.chests:
-            if chest.file == checker.name and not shared and chest.name not in checker.used_chests:
+            if chest.file == checker.name and not shared and chest.info not in checker.used_chests:
                 self.warn(chest, f'{chest.name!r} is never used')
 
     def lint_summons(self):

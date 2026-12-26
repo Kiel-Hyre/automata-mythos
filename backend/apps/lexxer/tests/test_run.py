@@ -182,8 +182,12 @@ class FlowTests(RunTestCase):
             CHRONO (i PAST 1 FUTURE 3) |<| |>|
             CHRONO (a[0] PAST 1 FUTURE 3) |<| ECHO(a[0]); |>|
             CHRONO (SILVER s PAST 0 FUTURE 1 DAY 0.5) |<| ECHO(s); |>|
+            SONG tenths; CHRONO (SILVER s PAST 0.1 FUTURE 0.3 DAY 0.1) |<| tenths += s + " "; |>|
+            CHRONO (SILVER s PAST 0.3 FUTURE 0.1 DAY -0.1) |<| tenths += s + " "; |>|
+            CHRONO (SILVER s PAST 0 FUTURE 0.99 DAY 0.5) |<| tenths += s + " "; |>|
+            ECHO(tenths);
             ECHO(i);
-            '''), '1', '2', '3', '0.0', '0.5', '1.0', '4')
+            '''), '1', '2', '3', '0.0', '0.5', '1.0', '0.1 0.2 0.3 0.3 0.2 0.1 0.0 0.5 ', '4')
 
     def test_chrono_works_out_its_bounds_once(self):
         self.assertPrints(olympus('''

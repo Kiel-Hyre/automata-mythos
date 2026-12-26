@@ -15,7 +15,8 @@ their syntax.
   using `NONE` and dividing by zero stop the program and tell you where.
 - Memory that a program no longer uses is given back by itself.
 - An optimizer, which works out what is already known before the program runs.
-- `SUMMON "name";` splits a program over several files.
+- `SUMMON "name";` splits a program over several files. Every file has its own
+  names, so two files can both have a `QUEST hit`.
 - `SUMMON "basics";` has `MEASURE`, `LEAST`, `GREATEST`, `ABSOLUTE`, `ROUND`,
   `ROOT`, `TOTAL`, `FIND`, `SORT` and `REPEAT`.
 - `GOLD(x)`, `SILVER(x)`, `SONG(x)` and `FATE(x)` turn a value into another type.
